@@ -1,0 +1,24 @@
+# Recruitment module · Owner: Soundarya
+
+Start here:
+
+1. `data.ts` has the `Requirement` type and collection. Add `Candidate`, `Client`, `Submission`, `Interview`, `Offer` the same way.
+2. `pages/Requirements.tsx` is a working Board. Copy it for each new tracker.
+3. In `index.tsx`, swap each `todo(...)` for your real page component.
+
+## To build (from the Ops requirements doc)
+
+- [ ] Candidate CV Database: upload, parse, search, duplicate detection, CV history
+- [ ] Client Database
+- [x] Requirement Tracker (example, extend it: add a form, link to client)
+- [ ] Candidate Submission Tracker: client-wise history, block duplicate submissions
+- [ ] Interview Tracker: schedule, feedback, status
+- [ ] Offer & Joining Tracker: CTC, offer status, joining date, documents (restricted)
+- [ ] Recruiter Dashboard & Reports
+- [ ] Excel import/export, advanced filters, CV versions
+
+## Access rules (section 3.2)
+
+Already declared in `index.tsx`. Recruiters see only their own records: filter by `recruiterId === me.id` as `Requirements.tsx` does. Wrap salary/CTC with `<Can permission="recruitment.salary.view">`.
+
+Joining dates: push them into central reminders with `useReminders.getState().add({ category: 'hr', module: 'recruitment', ... })`.

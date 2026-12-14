@@ -1,0 +1,46 @@
+@import 'tailwindcss';
+
+/*
+ * DESIGN TOKENS — the single source of truth for the look of the app.
+ * Do NOT hard-code hex colours in modules. Use these tokens via Tailwind
+ * classes (bg-brand-600, text-ink-500, border-line ...) or the shared
+ * components in src/components/ui.
+ */
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-500: #5b5bd6;
+  --color-brand-600: #4b44c8;
+  --color-brand-700: #3d37a6;
+
+  --color-ink-900: #1f2433;
+  --color-ink-700: #3b4256;
+  --color-ink-500: #676f85;
+  --color-ink-400: #8b92a6;
+
+  --color-canvas: #f5f6fa;
+  --color-surface: #ffffff;
+  --color-line: #e4e6ee;
+  --color-sidebar: #1e1f2e;
+
+  /* Status tones (monday-style full-cell colours) */
+  --color-tone-green: #00a66e;
+  --color-tone-orange: #f59f0a;
+  --color-tone-red: #e2445c;
+  --color-tone-blue: #2e7ff1;
+  --color-tone-purple: #8e5bd6;
+  --color-tone-gray: #a4a9b8;
+  --color-tone-teal: #0aa5a5;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply bg-canvas text-ink-900 font-sans antialiased;
+}
