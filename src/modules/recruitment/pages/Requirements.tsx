@@ -2,7 +2,12 @@ import { useState } from 'react'
 import { Board, BoardToolbar, searchRows } from '@/components/ui'
 import { daysFromToday } from '@/core/utils'
 import { useCurrentUser } from '@/core/auth/authStore'
-import { REQUIREMENT_STAGES, useRequirements, type Requirement } from '@/modules/recruitment/data'
+import {
+  REQUIREMENT_STAGES,
+  useRequirements,
+  useSubmissions,
+  type Requirement,
+} from '@/modules/recruitment/data'
 
 /**
  * EXAMPLE PAGE: Requirement Tracker.
@@ -10,6 +15,7 @@ import { REQUIREMENT_STAGES, useRequirements, type Requirement } from '@/modules
  */
 export function Requirements() {
   const items = useRequirements((s) => s.items)
+  const submissions = useSubmissions((s) => s.items)
   const { update, add } = useRequirements.getState()
   const me = useCurrentUser()
   const [q, setQ] = useState('')
@@ -29,6 +35,7 @@ export function Requirements() {
             add({
               title,
               client: '',
+              clientId: '',
               recruiterId: me.id,
               openings: 1,
               stage: 'open',
@@ -47,6 +54,12 @@ export function Requirements() {
           { key: 'client', header: 'Client', value: (r) => r.client },
           { key: 'recruiter', header: 'Recruiter', type: 'person', value: (r) => r.recruiterId },
           { key: 'openings', header: 'Openings', type: 'number', value: (r) => r.openings },
+          {
+            key: 'submitted',
+            header: 'Submitted',
+            type: 'number',
+            value: (r) => submissions.filter((submission) => submission.requirementId === r.id).length,
+          },
           {
             key: 'stage',
             header: 'Stage',
