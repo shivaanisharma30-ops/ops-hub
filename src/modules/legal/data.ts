@@ -15,6 +15,17 @@ export interface Contract extends Entity {
   notes?: string
 }
 
+export interface Policy extends Entity {
+  title: string
+  category: 'employment' | 'data_protection' | 'security' | 'conduct' | 'finance' | 'health_safety' | 'other'
+  ownerId: string
+  status: 'draft' | 'review' | 'approved' | 'active' | 'revision' | 'archived'
+  effectiveDate?: string
+  reviewDate?: string
+  documentUrl?: string
+  notes?: string
+}
+
 export const CONTRACT_STATUS: StatusOption[] = [
   { value: 'draft', label: 'Draft', tone: 'gray' },
   { value: 'review', label: 'Legal review', tone: 'purple' },
@@ -23,6 +34,15 @@ export const CONTRACT_STATUS: StatusOption[] = [
   { value: 'renewal', label: 'Renewal due', tone: 'orange' },
   { value: 'expired', label: 'Expired', tone: 'red' },
   { value: 'terminated', label: 'Terminated', tone: 'gray' },
+]
+
+export const POLICY_STATUS: StatusOption[] = [
+  { value: 'draft', label: 'Draft', tone: 'gray' },
+  { value: 'review', label: 'In review', tone: 'purple' },
+  { value: 'approved', label: 'Approved', tone: 'blue' },
+  { value: 'active', label: 'Active', tone: 'green' },
+  { value: 'revision', label: 'Revision due', tone: 'orange' },
+  { value: 'archived', label: 'Archived', tone: 'gray' },
 ]
 
 export const useContracts = createCollection<Contract>('legal.contracts', [
@@ -52,5 +72,32 @@ export const useContracts = createCollection<Contract>('legal.contracts', [
     status: 'signature',
     startDate: daysFromToday(-2),
     endDate: daysFromToday(363),
+  }),
+])
+
+export const usePolicies = createCollection<Policy>('legal.policies', [
+  seedItem<Policy>({
+    title: 'Data Protection and Privacy Policy',
+    category: 'data_protection',
+    ownerId: 'u-muskan',
+    status: 'active',
+    effectiveDate: daysFromToday(-300),
+    reviewDate: daysFromToday(65),
+  }),
+  seedItem<Policy>({
+    title: 'Acceptable Use Policy',
+    category: 'security',
+    ownerId: 'u-shivani',
+    status: 'review',
+    effectiveDate: daysFromToday(-30),
+    reviewDate: daysFromToday(30),
+  }),
+  seedItem<Policy>({
+    title: 'Employee Code of Conduct',
+    category: 'conduct',
+    ownerId: 'u-muskan',
+    status: 'approved',
+    effectiveDate: daysFromToday(14),
+    reviewDate: daysFromToday(379),
   }),
 ])

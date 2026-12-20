@@ -1,7 +1,7 @@
 import { Scale } from 'lucide-react'
 import { defineModule } from '@/core/registry'
-import { ComingSoon } from '@/components/ui'
 import { Contracts } from '@/modules/legal/pages/Contracts'
+import { Policies } from '@/modules/legal/pages/Policies'
 
 export default defineModule({
   id: 'legal',
@@ -13,17 +13,7 @@ export default defineModule({
   section: 'Departments',
   pages: [
     { path: '', label: 'Contract tracker', element: Contracts },
-    {
-      path: 'policies',
-      label: 'Policies',
-      element: (
-        <ComingSoon
-          feature="Legal Policies"
-          purpose="Manage internal policies, reviews and policy acknowledgements."
-          owner="Muskan"
-        />
-      ),
-    },
+    { path: 'policies', label: 'Policies', element: Policies },
   ],
   permissions: {
     legal: ['legal.*'],
