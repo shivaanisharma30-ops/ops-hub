@@ -28,6 +28,7 @@ import {
   type Interview,
   type Submission,
 } from '@/modules/recruitment/data'
+import { canManageRecruitmentRecord, ConfirmDeleteModal } from '@/modules/recruitment/RecruitmentCrud'
 
 type InterviewDraft = {
   submissionId: string
@@ -77,6 +78,7 @@ export function Interviews() {
   const interviews = useInterviews((state) => state.items)
   const addInterview = useInterviews((state) => state.add)
   const updateInterview = useInterviews((state) => state.update)
+  const removeInterview = useInterviews((state) => state.remove)
   const submissions = useSubmissions((state) => state.items)
   const updateSubmission = useSubmissions((state) => state.update)
   const candidates = useCandidates((state) => state.items)
@@ -88,6 +90,8 @@ export function Interviews() {
   const [editing, setEditing] = useState<Interview>()
   const [draft, setDraft] = useState<InterviewDraft>(interviewDraft())
   const [error, setError] = useState('')
+  const [deleting, setDeleting] = useState<Interview>()
+  const [notice, setNotice] = useState('')
 
   const visibleSubmissionIds = useMemo(
     () =>
@@ -158,8 +162,13 @@ export function Interviews() {
       feedback: draft.feedback,
       recruiterId: submission.recruiterId,
     }
-    if (editing) updateInterview(editing.id, interviewFields)
-    else addInterview(interviewFields)
+    if (editing) {
+      updateInterview(editing.id, interviewFields)
+      setNotice('Interview updated successfully.')
+    } else {
+      addInterview(interviewFields)
+      setNotice('Interview scheduled successfully.')
+    }
 
     if (draft.status === 'scheduled' && draft.round === 1) {
       updateSubmission(submission.id, { status: 'interview_scheduled' })
@@ -231,6 +240,7 @@ export function Interviews() {
 
   return (
     <>
+      {notice && <p className="mb-3 text-sm text-tone-green" role="status">{notice}</p>}
       <div className="mb-4 grid gap-3 md:grid-cols-4">
         <StatCard label="Interviews today" value={interviewsToday} icon={CalendarDays} tone="blue" />
         <StatCard label="Next 7 days" value={interviewsNext7} icon={Clock} tone="teal" />
@@ -244,11 +254,16 @@ export function Interviews() {
         groupOf={(row) => row.status}
         titleHeader="Candidate"
         title={(row) => (
-          <span className={row.status === 'completed' && !row.feedback.trim() ? 'text-tone-red' : undefined}>
-            {row.candidateName}
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span className={row.status === 'completed' && !row.feedback.trim() ? 'text-tone-red' : undefined}>{row.candidateName}</span>
+            {canManageRecruitmentRecord(me, row.recruiterId) && (
+              <span className="flex gap-1">
+                <Button size="sm" variant="secondary" onClick={(event) => { event.stopPropagation(); openModal(row) }}>Edit</Button>
+                <Button size="sm" variant="danger" onClick={(event) => { event.stopPropagation(); setDeleting(row) }}>Delete</Button>
+              </span>
+            )}
+          </div>
         )}
-        onRowClick={(row) => openModal(row)}
         emptyText="No interviews"
         columns={[
           { key: 'round', header: 'Round', value: (row) => `R${row.round} · ${ROUND_OPTIONS.find((option) => option.value === row.roundType)?.label}` },
@@ -299,7 +314,6 @@ export function Interviews() {
             <Select
               value={draft.submissionId}
               placeholder="Select submission"
-              disabled={!!editing}
               options={submissions
                 .filter((submission) => visibleSubmissionIds.has(submission.id))
                 .map((submission) => {
@@ -329,6 +343,9 @@ export function Interviews() {
           {error && <p className="col-span-2 text-sm text-tone-red">{error}</p>}
         </div>
       </Modal>
+      {deleting && (
+        <ConfirmDeleteModal open entity="interview" name={`round ${deleting.round}`} onCancel={() => setDeleting(undefined)} onConfirm={() => { removeInterview(deleting.id); setDeleting(undefined); setNotice('Interview deleted successfully.') }} />
+      )}
     </>
   )
 }

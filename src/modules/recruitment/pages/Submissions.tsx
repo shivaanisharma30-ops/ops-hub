@@ -10,6 +10,7 @@ import {
   searchRows,
 } from '@/components/ui'
 import { useCurrentUser } from '@/core/auth/authStore'
+import { USERS } from '@/core/auth/users'
 import { todayStr } from '@/core/utils'
 import {
   SUBMISSION_STATUSES,
@@ -17,12 +18,17 @@ import {
   useClients,
   useRequirements,
   useSubmissions,
+  useInterviews,
+  useOffers,
   type Submission,
 } from '@/modules/recruitment/data'
+import { canManageRecruitmentRecord, ConfirmDeleteModal } from '@/modules/recruitment/RecruitmentCrud'
 
 type SubmissionDraft = {
   candidateId: string
   requirementId: string
+  submittedOn: string
+  recruiterId: string
   status: Submission['status']
   clientFeedback: string
   rejectionReason: string
@@ -45,6 +51,8 @@ function SubmissionModal({
   const [draft, setDraft] = useState<SubmissionDraft>({
     candidateId: '',
     requirementId: '',
+    submittedOn: todayStr(),
+    recruiterId: me.id,
     status: 'submitted',
     clientFeedback: '',
     rejectionReason: '',
@@ -59,11 +67,13 @@ function SubmissionModal({
         ? {
             candidateId: submission.candidateId,
             requirementId: submission.requirementId,
+            submittedOn: submission.submittedOn,
+            recruiterId: submission.recruiterId,
             status: submission.status,
             clientFeedback: submission.clientFeedback,
             rejectionReason: submission.rejectionReason,
           }
-        : { candidateId: '', requirementId: '', status: 'submitted', clientFeedback: '', rejectionReason: '' },
+        : { candidateId: '', requirementId: '', submittedOn: todayStr(), recruiterId: me.id, status: 'submitted', clientFeedback: '', rejectionReason: '' },
     )
   }, [open, submission])
 
@@ -111,8 +121,14 @@ function SubmissionModal({
             value={draft.candidateId}
             options={candidateOptions}
             placeholder="Select candidate"
-            disabled={!!submission}
             onChange={(event) => setDraft((previous) => ({ ...previous, candidateId: event.target.value }))}
+          />
+        </Field>
+        <Field label="Recruiter" className="col-span-2">
+          <Select
+            value={draft.recruiterId}
+            options={USERS.filter((user) => user.department === 'Recruitment').map((user) => ({ value: user.id, label: user.name }))}
+            onChange={(event) => setDraft((previous) => ({ ...previous, recruiterId: event.target.value }))}
           />
         </Field>
         <Field label="Requirement" className="col-span-2">
@@ -120,8 +136,15 @@ function SubmissionModal({
             value={draft.requirementId}
             options={requirementOptions}
             placeholder="Select requirement"
-            disabled={!!submission}
             onChange={(event) => setDraft((previous) => ({ ...previous, requirementId: event.target.value }))}
+          />
+        </Field>
+        <Field label="Submitted on" className="col-span-2">
+          <input
+            type="date"
+            className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm"
+            value={draft.submittedOn}
+            onChange={(event) => setDraft((previous) => ({ ...previous, submittedOn: event.target.value }))}
           />
         </Field>
         {requirement && (
@@ -170,11 +193,16 @@ export function Submissions() {
   const clients = useClients((state) => state.items)
   const addSubmission = useSubmissions((state) => state.add)
   const updateSubmission = useSubmissions((state) => state.update)
+  const removeSubmission = useSubmissions((state) => state.remove)
+  const interviews = useInterviews((state) => state.items)
+  const offers = useOffers((state) => state.items)
   const updateCandidate = useCandidates((state) => state.update)
   const me = useCurrentUser()
   const [q, setQ] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Submission>()
+  const [deleting, setDeleting] = useState<Submission>()
+  const [notice, setNotice] = useState('')
 
   const visible = submissions.filter((submission) => {
     if (me.role === 'recruiter') return submission.recruiterId === me.id
@@ -195,9 +223,18 @@ export function Submissions() {
 
   const save = (draft: SubmissionDraft) => {
     if (editing) {
-      updateSubmission(editing.id, draft)
+      const requirement = requirements.find((item) => item.id === draft.requirementId)
+      updateSubmission(editing.id, {
+        ...draft,
+        requirementId: draft.requirementId,
+        candidateId: draft.candidateId,
+        clientId: requirement?.clientId ?? editing.clientId,
+        submittedOn: draft.submittedOn,
+        recruiterId: draft.recruiterId,
+      })
       setModalOpen(false)
       setEditing(undefined)
+      setNotice('Submission updated successfully.')
       return
     }
 
@@ -215,18 +252,20 @@ export function Submissions() {
       candidateId: draft.candidateId,
       requirementId: draft.requirementId,
       clientId: requirement.clientId,
-      recruiterId: me.id,
-      submittedOn: todayStr(),
+      recruiterId: draft.recruiterId,
+      submittedOn: draft.submittedOn,
       status: draft.status,
       clientFeedback: draft.clientFeedback,
       rejectionReason: draft.rejectionReason,
     })
     updateCandidate(draft.candidateId, { stage: 'submitted' })
     setModalOpen(false)
+    setNotice('Submission added successfully.')
   }
 
   return (
     <>
+      {notice && <p className="mb-3 text-sm text-tone-green" role="status">{notice}</p>}
       <BoardToolbar
         search={q}
         onSearch={setQ}
@@ -238,8 +277,17 @@ export function Submissions() {
         groups={SUBMISSION_STATUSES.map(({ value, label, tone }) => ({ id: value, label, tone }))}
         groupOf={(row) => row.status}
         titleHeader="Candidate"
-        title={(row) => row.candidateName}
-        onRowClick={(row) => { setEditing(row); setModalOpen(true) }}
+        title={(row) => (
+          <div className="flex items-center justify-between gap-2">
+            <span>{row.candidateName}</span>
+            {canManageRecruitmentRecord(me, row.recruiterId) && (
+              <span className="flex gap-1">
+                <Button size="sm" variant="secondary" onClick={(event) => { event.stopPropagation(); setEditing(row); setModalOpen(true) }}>Edit</Button>
+                <Button size="sm" variant="danger" onClick={(event) => { event.stopPropagation(); setDeleting(row) }}>Delete</Button>
+              </span>
+            )}
+          </div>
+        )}
         emptyText="No submissions"
         columns={[
           { key: 'requirement', header: 'Requirement', value: (row) => row.requirementTitle },
@@ -264,6 +312,23 @@ export function Submissions() {
         onClose={() => { setModalOpen(false); setEditing(undefined) }}
         onSave={save}
       />
+      {deleting && (
+        <ConfirmDeleteModal
+          open
+          entity="submission"
+          name={`${candidates.find((item) => item.id === deleting.candidateId)?.name ?? 'Unknown candidate'} → ${requirements.find((item) => item.id === deleting.requirementId)?.title ?? 'Unknown requirement'}`}
+          links={(() => {
+            const links: string[] = []
+            const ints = interviews.filter((item) => item.submissionId === deleting.id)
+            const offs = offers.filter((item) => item.submissionId === deleting.id)
+            if (ints.length) links.push(`${ints.length} interview(s)`)
+            if (offs.length) links.push(`${offs.length} offer(s)`)
+            return links
+          })()}
+          onCancel={() => setDeleting(undefined)}
+          onConfirm={() => { removeSubmission(deleting.id); setDeleting(undefined); setNotice('Submission deleted successfully.') }}
+        />
+      )}
     </>
   )
 }

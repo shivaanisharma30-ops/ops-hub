@@ -26,6 +26,7 @@ import {
   type Offer,
   type Submission,
 } from '@/modules/recruitment/data'
+import { canManageRecruitmentRecord, ConfirmDeleteModal } from '@/modules/recruitment/RecruitmentCrud'
 
 type OfferDraft = {
   submissionId: string
@@ -54,6 +55,7 @@ export function Offers() {
   const offers = useOffers((state) => state.items)
   const addOffer = useOffers((state) => state.add)
   const updateOffer = useOffers((state) => state.update)
+  const removeOffer = useOffers((state) => state.remove)
   const submissions = useSubmissions((state) => state.items)
   const candidates = useCandidates((state) => state.items)
   const requirements = useRequirements((state) => state.items)
@@ -66,6 +68,8 @@ export function Offers() {
   const [editing, setEditing] = useState<Offer>()
   const [draft, setDraft] = useState<OfferDraft>(draftFromOffer())
   const [error, setError] = useState('')
+  const [deleting, setDeleting] = useState<Offer>()
+  const [notice, setNotice] = useState('')
 
   const submissionById = (id: string) => submissions.find((submission) => submission.id === id)
   const candidateForSubmission = (submission?: Submission) =>
@@ -131,8 +135,13 @@ export function Offers() {
       actualJoiningDate: draft.actualJoiningDate,
       notes: draft.notes,
     }
-    if (editing) updateOffer(editing.id, fields)
-    else addOffer(fields)
+    if (editing) {
+      updateOffer(editing.id, fields)
+      setNotice('Offer updated successfully.')
+    } else {
+      addOffer(fields)
+      setNotice('Offer added successfully.')
+    }
 
     if (draft.status === 'joined') updateCandidate(submission.candidateId, { stage: 'placed' })
     setModalOpen(false)
@@ -189,6 +198,7 @@ export function Offers() {
 
   return (
     <>
+      {notice && <p className="mb-3 text-sm text-tone-green" role="status">{notice}</p>}
       <div className="mb-4 grid gap-3 md:grid-cols-4">
         <StatCard label="Pending response" value={pendingResponse} icon={Clock3} tone="orange" />
         <StatCard label="Expected joins this month" value={expectedThisMonth} icon={CircleDollarSign} tone="blue" />
@@ -207,9 +217,16 @@ export function Offers() {
         groupOf={(row) => row.status}
         titleHeader="Candidate"
         title={(row) => (
-          <span className={overdue(row) ? 'text-tone-red' : undefined}>{row.candidateName}</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className={overdue(row) ? 'text-tone-red' : undefined}>{row.candidateName}</span>
+            {canManageRecruitmentRecord(me, row.recruiterId) && (
+              <span className="flex gap-1">
+                <Button size="sm" variant="secondary" onClick={(event) => { event.stopPropagation(); openModal(row) }}>Edit</Button>
+                <Button size="sm" variant="danger" onClick={(event) => { event.stopPropagation(); setDeleting(row) }}>Delete</Button>
+              </span>
+            )}
+          </div>
         )}
-        onRowClick={(row) => openModal(row)}
         emptyText="No offers"
         columns={[
           { key: 'requirement', header: 'Requirement', value: (row) => row.requirementTitle },
@@ -253,7 +270,6 @@ export function Offers() {
             <Select
               value={draft.submissionId}
               placeholder="Select submission"
-              disabled={!!editing}
               options={submissions
                 .filter((submission) => {
                   const candidate = candidateForSubmission(submission)
@@ -290,6 +306,9 @@ export function Offers() {
           {error && <p className="col-span-2 text-sm text-tone-red">{error}</p>}
         </div>
       </Modal>
+      {deleting && (
+        <ConfirmDeleteModal open entity="offer" name={`for ${candidates.find((item) => item.id === deleting.candidateId)?.name ?? 'Unknown candidate'}`} onCancel={() => setDeleting(undefined)} onConfirm={() => { removeOffer(deleting.id); setDeleting(undefined); setNotice('Offer deleted successfully.') }} />
+      )}
     </>
   )
 }

@@ -48,6 +48,10 @@ export interface Candidate extends Entity {
   stage: 'screening' | 'submitted' | 'interview' | 'offer' | 'hired' | 'placed' | 'rejected'
   interviewDate: string
   cvFileName: string
+  cvFileSize?: number
+  cvFileType?: string
+  cvUploadedAt?: string
+  cvFileId?: string
   currentCtc: number
   expectedCtc: number
 }
@@ -111,6 +115,10 @@ export const snapshotCandidate = (candidate: Candidate): CandidateSnapshot => ({
   stage: candidate.stage,
   interviewDate: candidate.interviewDate,
   cvFileName: candidate.cvFileName,
+  cvFileSize: candidate.cvFileSize,
+  cvFileType: candidate.cvFileType,
+  cvUploadedAt: candidate.cvUploadedAt,
+  cvFileId: candidate.cvFileId,
   currentCtc: candidate.currentCtc,
   expectedCtc: candidate.expectedCtc,
 })

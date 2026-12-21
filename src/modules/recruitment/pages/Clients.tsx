@@ -17,8 +17,10 @@ import {
   CLIENT_STATUSES,
   useClients,
   useRequirements,
+  useSubmissions,
   type Client,
 } from '@/modules/recruitment/data'
+import { canManageRecruitmentRecord, ConfirmDeleteModal } from '@/modules/recruitment/RecruitmentCrud'
 
 type ClientDraft = {
   companyName: string
@@ -57,12 +59,16 @@ export function Clients() {
   const clients = useClients((state) => state.items)
   const addClient = useClients((state) => state.add)
   const updateClient = useClients((state) => state.update)
+  const removeClient = useClients((state) => state.remove)
   const requirements = useRequirements((state) => state.items)
+  const submissions = useSubmissions((state) => state.items)
   const [q, setQ] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Client>()
   const [draft, setDraft] = useState<ClientDraft>(draftFromClient())
   const [error, setError] = useState('')
+  const [deleting, setDeleting] = useState<Client>()
+  const [notice, setNotice] = useState('')
 
   const openModal = (client?: Client) => {
     setEditing(client)
@@ -124,8 +130,13 @@ export function Clients() {
       paymentTerms: draft.paymentTerms.trim(),
       notes: draft.notes.trim(),
     }
-    if (editing) updateClient(editing.id, fields)
-    else addClient(fields)
+    if (editing) {
+      updateClient(editing.id, fields)
+      setNotice('Client updated successfully.')
+    } else {
+      addClient(fields)
+      setNotice('Client added successfully.')
+    }
     setModalOpen(false)
     setEditing(undefined)
   }
@@ -140,6 +151,7 @@ export function Clients() {
 
   return (
     <>
+      {notice && <p className="mb-3 text-sm text-tone-green" role="status">{notice}</p>}
       <BoardToolbar
         search={q}
         onSearch={setQ}
@@ -151,8 +163,17 @@ export function Clients() {
         groups={CLIENT_STATUSES.map(({ value, label, tone }) => ({ id: value, label, tone }))}
         groupOf={(row) => row.status}
         titleHeader="Client"
-        title={(row) => row.companyName}
-        onRowClick={(row) => openModal(row)}
+        title={(row) => (
+          <div className="flex items-center justify-between gap-2">
+            <span>{row.companyName}</span>
+            {canManageRecruitmentRecord(me, row.accountOwnerId) && (
+              <span className="flex gap-1">
+                <Button size="sm" variant="secondary" onClick={(event) => { event.stopPropagation(); openModal(row) }}>Edit</Button>
+                <Button size="sm" variant="danger" onClick={(event) => { event.stopPropagation(); setDeleting(row) }}>Delete</Button>
+              </span>
+            )}
+          </div>
+        )}
         emptyText="No clients"
         columns={[
           { key: 'industry', header: 'Industry', value: (row) => row.industry || '—' },
@@ -247,6 +268,23 @@ export function Clients() {
           {error && <p className="col-span-2 text-sm text-tone-red">{error}</p>}
         </div>
       </Modal>
+      {deleting && (
+        <ConfirmDeleteModal
+          open
+          entity="client"
+          name={`"${deleting.companyName}"`}
+          links={(() => {
+            const reqs = requirements.filter((item) => item.clientId === deleting.id)
+            const subs = submissions.filter((item) => item.clientId === deleting.id)
+            const links: string[] = []
+            if (reqs.length) links.push(`${reqs.length} requirement(s)`)
+            if (subs.length) links.push(`${subs.length} submission(s)`)
+            return links
+          })()}
+          onCancel={() => setDeleting(undefined)}
+          onConfirm={() => { removeClient(deleting.id); setDeleting(undefined); setNotice('Client deleted successfully.') }}
+        />
+      )}
     </>
   )
 }
