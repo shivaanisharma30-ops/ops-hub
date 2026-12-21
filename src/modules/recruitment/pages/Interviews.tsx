@@ -21,10 +21,13 @@ import {
   INTERVIEW_ROUND_TYPES,
   INTERVIEW_STATUSES,
   useCandidates,
-  useClients,
   useInterviews,
   useRequirements,
   useSubmissions,
+  getCandidateById,
+  getClientById,
+  getRequirementById,
+  deletedRecordLabel,
   type Interview,
   type Submission,
 } from '@/modules/recruitment/data'
@@ -83,7 +86,6 @@ export function Interviews() {
   const updateSubmission = useSubmissions((state) => state.update)
   const candidates = useCandidates((state) => state.items)
   const requirements = useRequirements((state) => state.items)
-  const clients = useClients((state) => state.items)
   const reminders = useReminders((state) => state.items)
   const [q, setQ] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
@@ -113,9 +115,6 @@ export function Interviews() {
     candidates.find((candidate) => candidate.id === submission?.candidateId)
   const requirementForSubmission = (submission?: Submission) =>
     requirements.find((requirement) => requirement.id === submission?.requirementId)
-  const clientForSubmission = (submission?: Submission) =>
-    clients.find((client) => client.id === submission?.clientId)
-      ?? requirements.find((requirement) => requirement.id === submission?.requirementId)?.client
 
   const openModal = (interview?: Interview) => {
     setEditing(interview)
@@ -129,9 +128,9 @@ export function Interviews() {
   }, [modalOpen])
 
   const selectedSubmission = submissionById(draft.submissionId)
-  const selectedCandidate = candidateForSubmission(selectedSubmission)
-  const selectedRequirement = requirementForSubmission(selectedSubmission)
-  const selectedClient = clientForSubmission(selectedSubmission)
+  const selectedCandidate = selectedSubmission ? getCandidateById(selectedSubmission.candidateId) : undefined
+  const selectedRequirement = selectedSubmission ? getRequirementById(selectedSubmission.requirementId) : undefined
+  const selectedClient = selectedSubmission ? getClientById(selectedSubmission.clientId) : undefined
 
   const conflict = useMemo(() => {
     if (!draft.submissionId || !draft.scheduledAt || !selectedCandidate) return false
@@ -206,14 +205,14 @@ export function Interviews() {
 
   const rows = visibleInterviews.map((interview) => {
     const submission = submissionById(interview.submissionId)
-    const candidate = candidateForSubmission(submission)
-    const requirement = requirementForSubmission(submission)
-    const client = clientForSubmission(submission)
+    const candidate = submission ? getCandidateById(submission.candidateId) : undefined
+    const requirement = submission ? getRequirementById(submission.requirementId) : undefined
+    const client = submission ? getClientById(submission.clientId) : undefined
     return {
       ...interview,
-      candidateName: candidate?.name ?? 'Unknown candidate',
-      clientName: typeof client === 'string' ? client : client?.companyName ?? 'Unknown client',
-      requirementTitle: requirement?.title ?? 'Unknown requirement',
+      candidateName: candidate?.name ?? deletedRecordLabel(submission?.candidateId),
+      clientName: client?.companyName ?? deletedRecordLabel(submission?.clientId),
+      requirementTitle: requirement?.title ?? deletedRecordLabel(submission?.requirementId),
       interviewerText: interview.interviewers.map((interviewer) => userById(interviewer)?.name ?? interviewer).join(', '),
     }
   })
@@ -326,9 +325,9 @@ export function Interviews() {
           </Field>
           {selectedSubmission && (
             <>
-              <Field label="Candidate"><Input readOnly value={selectedCandidate?.name ?? ''} /></Field>
-              <Field label="Client"><Input readOnly value={typeof selectedClient === 'string' ? selectedClient : selectedClient?.companyName ?? ''} /></Field>
-              <Field label="Requirement" className="col-span-2"><Input readOnly value={selectedRequirement?.title ?? ''} /></Field>
+              <Field label="Candidate"><Input readOnly value={selectedCandidate?.name ?? deletedRecordLabel(selectedSubmission.candidateId)} /></Field>
+              <Field label="Client"><Input readOnly value={selectedClient?.companyName ?? deletedRecordLabel(selectedSubmission.clientId)} /></Field>
+              <Field label="Requirement" className="col-span-2"><Input readOnly value={selectedRequirement?.title ?? deletedRecordLabel(selectedSubmission.requirementId)} /></Field>
             </>
           )}
           <Field label="Round"><Input type="number" min={1} value={draft.round} onChange={(event) => setDraft((previous) => ({ ...previous, round: Number(event.target.value) }))} /></Field>

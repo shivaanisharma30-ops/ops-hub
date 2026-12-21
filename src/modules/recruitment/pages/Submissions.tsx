@@ -15,11 +15,14 @@ import { todayStr } from '@/core/utils'
 import {
   SUBMISSION_STATUSES,
   useCandidates,
-  useClients,
   useRequirements,
   useSubmissions,
   useInterviews,
   useOffers,
+  getCandidateById,
+  getClientById,
+  getRequirementById,
+  deletedRecordLabel,
   type Submission,
 } from '@/modules/recruitment/data'
 import { canManageRecruitmentRecord, ConfirmDeleteModal } from '@/modules/recruitment/RecruitmentCrud'
@@ -151,7 +154,7 @@ function SubmissionModal({
           <Field label="Client" className="col-span-2">
             <input
               className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink-700"
-              value={requirement.client}
+              value={getClientById(requirement.clientId)?.companyName ?? deletedRecordLabel(requirement.clientId)}
               readOnly
             />
           </Field>
@@ -188,9 +191,7 @@ function SubmissionModal({
 
 export function Submissions() {
   const submissions = useSubmissions((state) => state.items)
-  const candidates = useCandidates((state) => state.items)
   const requirements = useRequirements((state) => state.items)
-  const clients = useClients((state) => state.items)
   const addSubmission = useSubmissions((state) => state.add)
   const updateSubmission = useSubmissions((state) => state.update)
   const removeSubmission = useSubmissions((state) => state.remove)
@@ -214,11 +215,11 @@ export function Submissions() {
 
   const rows = visible.map((submission) => ({
     ...submission,
-    candidateName: candidates.find((candidate) => candidate.id === submission.candidateId)?.name ?? 'Unknown candidate',
-    requirementTitle: requirements.find((requirement) => requirement.id === submission.requirementId)?.title ?? 'Unknown requirement',
-    clientName: clients.find((client) => client.id === submission.clientId)?.companyName
-      ?? requirements.find((requirement) => requirement.id === submission.requirementId)?.client
-      ?? 'Unknown client',
+    candidateName: getCandidateById(submission.candidateId)?.name ?? deletedRecordLabel(submission.candidateId),
+    requirementTitle: getRequirementById(submission.requirementId)?.title ?? deletedRecordLabel(submission.requirementId),
+    clientName: getClientById(submission.clientId)?.companyName
+      ?? getRequirementById(submission.requirementId)?.client
+      ?? deletedRecordLabel(submission.clientId),
   }))
 
   const save = (draft: SubmissionDraft) => {
@@ -316,7 +317,7 @@ export function Submissions() {
         <ConfirmDeleteModal
           open
           entity="submission"
-          name={`${candidates.find((item) => item.id === deleting.candidateId)?.name ?? 'Unknown candidate'} → ${requirements.find((item) => item.id === deleting.requirementId)?.title ?? 'Unknown requirement'}`}
+          name={`${getCandidateById(deleting.candidateId)?.name ?? deletedRecordLabel(deleting.candidateId)} → ${getRequirementById(deleting.requirementId)?.title ?? deletedRecordLabel(deleting.requirementId)}`}
           links={(() => {
             const links: string[] = []
             const ints = interviews.filter((item) => item.submissionId === deleting.id)

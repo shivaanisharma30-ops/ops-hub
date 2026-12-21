@@ -24,6 +24,10 @@ import {
   useOffers,
   useRequirements,
   useSubmissions,
+  getCandidateById,
+  getClientById,
+  getRequirementById,
+  deletedRecordLabel,
   type Offer,
   type Submission,
 } from '@/modules/recruitment/data'
@@ -126,10 +130,9 @@ export function Offers() {
   }, [modalOpen, editing?.id, canSeeLetters])
 
   const selectedSubmission = submissionById(draft.submissionId)
-  const selectedCandidate = candidateForSubmission(selectedSubmission)
-  const selectedRequirement = requirements.find((requirement) => requirement.id === selectedSubmission?.requirementId)
-  const selectedClient = clients.find((client) => client.id === selectedSubmission?.clientId)
-    ?? selectedRequirement?.client
+  const selectedCandidate = selectedSubmission ? getCandidateById(selectedSubmission.candidateId) : undefined
+  const selectedRequirement = selectedSubmission ? getRequirementById(selectedSubmission.requirementId) : undefined
+  const selectedClient = selectedSubmission ? getClientById(selectedSubmission.clientId) : undefined
 
   const save = async () => {
     if (!draft.submissionId || !draft.offerDate) {
@@ -281,14 +284,14 @@ export function Offers() {
   const ratio = accepted ? Math.round((joined / accepted) * 100) : 0
 
   const rows = visible.map((offer) => {
-    const candidate = candidates.find((item) => item.id === offer.candidateId)
-    const requirement = requirements.find((item) => item.id === offer.requirementId)
-    const client = clients.find((item) => item.id === offer.clientId)?.companyName ?? requirement?.client
+    const candidate = getCandidateById(offer.candidateId)
+    const requirement = getRequirementById(offer.requirementId)
+    const client = getClientById(offer.clientId)
     return {
       ...offer,
-      candidateName: candidate?.name ?? 'Unknown candidate',
-      requirementTitle: requirement?.title ?? 'Unknown requirement',
-      clientName: client ?? 'Unknown client',
+      candidateName: candidate?.name ?? deletedRecordLabel(offer.candidateId),
+      requirementTitle: requirement?.title ?? deletedRecordLabel(offer.requirementId),
+      clientName: client?.companyName ?? deletedRecordLabel(offer.clientId),
     }
   })
 
@@ -443,9 +446,9 @@ export function Offers() {
           </Field>
           {selectedSubmission && (
             <>
-              <Field label="Candidate"><Input readOnly value={selectedCandidate?.name ?? ''} /></Field>
-              <Field label="Client"><Input readOnly value={typeof selectedClient === 'string' ? selectedClient : selectedClient?.companyName ?? ''} /></Field>
-              <Field label="Requirement" className="col-span-2"><Input readOnly value={selectedRequirement?.title ?? ''} /></Field>
+              <Field label="Candidate"><Input readOnly value={selectedCandidate?.name ?? deletedRecordLabel(selectedSubmission.candidateId)} /></Field>
+              <Field label="Client"><Input readOnly value={selectedClient?.companyName ?? deletedRecordLabel(selectedSubmission.clientId)} /></Field>
+              <Field label="Requirement" className="col-span-2"><Input readOnly value={selectedRequirement?.title ?? deletedRecordLabel(selectedSubmission.requirementId)} /></Field>
             </>
           )}
           <Field label="Offer date"><Input type="date" value={draft.offerDate} onChange={(event) => setDraft((previous) => ({ ...previous, offerDate: event.target.value }))} /></Field>
@@ -491,7 +494,7 @@ export function Offers() {
         <ConfirmDeleteModal
           open
           entity="offer"
-          name={`for ${candidates.find((item) => item.id === deleting.candidateId)?.name ?? 'Unknown candidate'}`}
+          name={`for ${getCandidateById(deleting.candidateId)?.name ?? deletedRecordLabel(deleting.candidateId)}`}
           onCancel={() => setDeleting(undefined)}
           onConfirm={() => {
             void (async () => {

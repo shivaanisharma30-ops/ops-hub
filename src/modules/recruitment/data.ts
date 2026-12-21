@@ -2,6 +2,45 @@ import type { Entity, Priority, StatusOption } from '@/core/types'
 import { createCollection, seedItem } from '@/core/store/createCollection'
 import { daysFromToday } from '@/core/utils'
 
+const RECRUITMENT_DATA_VERSION = 2
+const RECRUITMENT_DATA_VERSION_KEY = 'opshub:recruitment.dataVersion'
+const RECRUITMENT_MIGRATION_KEY = 'opshub:recruitment.migration.v1'
+const RECRUITMENT_STORAGE_KEYS = [
+  'opshub:recruitment.clients',
+  'opshub:recruitment.requirements',
+  'opshub:recruitment.candidates',
+  'opshub:recruitment.submissions',
+  'opshub:recruitment.interviews',
+  'opshub:recruitment.offers',
+  'opshub:recruitment.candidateVersions',
+]
+
+const migrateRecruitmentStorage = () => {
+  if (typeof window === 'undefined') return
+  const savedVersion = window.localStorage.getItem(RECRUITMENT_DATA_VERSION_KEY)
+  const hasRecruitmentData = RECRUITMENT_STORAGE_KEYS.some((key) => window.localStorage.getItem(key) !== null)
+  if (savedVersion !== String(RECRUITMENT_DATA_VERSION)) {
+    if (savedVersion !== null || hasRecruitmentData) {
+      const savedData = RECRUITMENT_STORAGE_KEYS.reduce<Record<string, unknown>>((result, key) => {
+        const saved = window.localStorage.getItem(key)
+        if (saved) {
+          try {
+            result[key] = JSON.parse(saved)
+          } catch {
+            // Ignore corrupt module storage; the seed data is rebuilt below.
+          }
+        }
+        return result
+      }, {})
+      window.localStorage.setItem(RECRUITMENT_MIGRATION_KEY, JSON.stringify(savedData))
+      RECRUITMENT_STORAGE_KEYS.forEach((key) => window.localStorage.removeItem(key))
+    }
+    window.localStorage.setItem(RECRUITMENT_DATA_VERSION_KEY, String(RECRUITMENT_DATA_VERSION))
+  }
+}
+
+migrateRecruitmentStorage()
+
 /*
  * Recruitment data. Owner: Soundarya
  * Add your other collections here (candidates, clients, submissions,
@@ -595,3 +634,159 @@ export const useCandidateVersions = createCollection<CandidateVersion>(
     }),
   ],
 )
+
+const reconcileRecruitmentLinks = () => {
+  const candidates = useCandidates.getState().items
+  const clients = useClients.getState().items
+  const requirements = useRequirements.getState().items
+  const submissions = useSubmissions.getState().items
+  const interviews = useInterviews.getState().items
+  const offers = useOffers.getState().items
+
+  const seedCandidates = useCandidates.getInitialState().items
+  const seedClients = useClients.getInitialState().items
+  const seedRequirements = useRequirements.getInitialState().items
+  const seedSubmissions = useSubmissions.getInitialState().items
+  const seedInterviews = useInterviews.getInitialState().items
+  const seedOffers = useOffers.getInitialState().items
+
+  if (typeof window !== 'undefined') {
+    const migrationRaw = window.localStorage.getItem(RECRUITMENT_MIGRATION_KEY)
+    if (migrationRaw) {
+      try {
+        const migration = JSON.parse(migrationRaw) as Record<string, { state?: { items?: unknown[] } }>
+        const itemsFor = (key: string) => (migration[key]?.state?.items ?? []) as Entity[]
+        const oldCandidates = itemsFor('opshub:recruitment.candidates') as Candidate[]
+        const oldClients = itemsFor('opshub:recruitment.clients') as Client[]
+        const oldRequirements = itemsFor('opshub:recruitment.requirements') as Requirement[]
+        const oldSubmissions = itemsFor('opshub:recruitment.submissions') as Submission[]
+        const oldInterviews = itemsFor('opshub:recruitment.interviews') as Interview[]
+        const oldOffers = itemsFor('opshub:recruitment.offers') as Offer[]
+
+        const candidateNames = new Set(seedCandidates.map((item) => item.name))
+        const clientNames = new Set(seedClients.map((item) => item.companyName))
+        const requirementTitles = new Set(seedRequirements.map((item) => item.title))
+        const keptCandidates = oldCandidates.filter((item) => !candidateNames.has(item.name))
+        const keptClients = oldClients.filter((item) => !clientNames.has(item.companyName))
+        const keptRequirements = oldRequirements.filter((item) => !requirementTitles.has(item.title))
+
+        const rebuiltCandidates = [...seedCandidates, ...keptCandidates]
+        const rebuiltClients = [...seedClients, ...keptClients]
+        const rebuiltRequirements = [...seedRequirements, ...keptRequirements]
+        useCandidates.setState({ items: rebuiltCandidates })
+        useClients.setState({ items: rebuiltClients })
+        useRequirements.setState({ items: rebuiltRequirements })
+
+        const oldSeedCandidateIds = new Set(oldCandidates.filter((item) => candidateNames.has(item.name)).map((item) => String(item.id)))
+        const oldSeedRequirementIds = new Set(oldRequirements.filter((item) => requirementTitles.has(item.title)).map((item) => String(item.id)))
+        const oldSeedSubmissionIds = new Set(
+          oldSubmissions
+            .filter((item) => oldSeedCandidateIds.has(String(item.candidateId)) && oldSeedRequirementIds.has(String(item.requirementId)))
+            .map((item) => String(item.id)),
+        )
+        const keptSubmissions = oldSubmissions.filter((item) =>
+          !oldSeedSubmissionIds.has(String(item.id))
+          && rebuiltCandidates.some((candidate) => String(candidate.id) === String(item.candidateId))
+          && rebuiltRequirements.some((requirement) => String(requirement.id) === String(item.requirementId))
+          && rebuiltClients.some((client) => String(client.id) === String(item.clientId)))
+        const rebuiltSubmissions = [...seedSubmissions, ...keptSubmissions]
+        useSubmissions.setState({ items: rebuiltSubmissions })
+        useInterviews.setState({
+          items: [
+            ...seedInterviews,
+            ...oldInterviews.filter((item) => !oldSeedSubmissionIds.has(String(item.submissionId))
+              && rebuiltSubmissions.some((submission) => String(submission.id) === String(item.submissionId))),
+          ],
+        })
+        useOffers.setState({
+          items: [
+            ...seedOffers,
+            ...oldOffers.filter((item) => !oldSeedSubmissionIds.has(String(item.submissionId))
+              && rebuiltSubmissions.some((submission) => String(submission.id) === String(item.submissionId))),
+          ],
+        })
+      } catch {
+        // Ignore malformed quarantine data and continue with seed/current reconciliation.
+      } finally {
+        window.localStorage.removeItem(RECRUITMENT_MIGRATION_KEY)
+      }
+      return
+    }
+  }
+
+  const unresolved =
+    requirements.some((item) => !clients.some((client) => String(client.id) === String(item.clientId)))
+    || submissions.some((item) =>
+      !candidates.some((candidate) => String(candidate.id) === String(item.candidateId))
+      || !requirements.some((requirement) => String(requirement.id) === String(item.requirementId))
+      || !clients.some((client) => String(client.id) === String(item.clientId)))
+    || interviews.some((item) => !submissions.some((submission) => String(submission.id) === String(item.submissionId)))
+    || offers.some((item) =>
+      !submissions.some((submission) => String(submission.id) === String(item.submissionId))
+      || !candidates.some((candidate) => String(candidate.id) === String(item.candidateId))
+      || !requirements.some((requirement) => String(requirement.id) === String(item.requirementId))
+      || !clients.some((client) => String(client.id) === String(item.clientId)))
+
+  if (!unresolved) return
+
+  const seedIds = (items: Entity[]) => new Set(items.map((item) => String(item.id)))
+
+  const rebuiltCandidates = [...seedCandidates, ...candidates.filter((item) => !seedIds(seedCandidates).has(String(item.id)))]
+  const rebuiltClients = [...seedClients, ...clients.filter((item) => !seedIds(seedClients).has(String(item.id)))]
+  const rebuiltRequirements = [
+    ...seedRequirements,
+    ...requirements.filter((item) =>
+      !seedIds(seedRequirements).has(String(item.id))
+      && rebuiltClients.some((client) => String(client.id) === String(item.clientId))),
+  ]
+  useCandidates.setState({ items: rebuiltCandidates })
+  useClients.setState({ items: rebuiltClients })
+  useRequirements.setState({ items: rebuiltRequirements })
+
+  const rebuiltSubmissions = [
+    ...seedSubmissions,
+    ...submissions.filter((item) =>
+      !seedIds(seedSubmissions).has(String(item.id))
+      && rebuiltCandidates.some((candidate) => String(candidate.id) === String(item.candidateId))
+      && rebuiltRequirements.some((requirement) => String(requirement.id) === String(item.requirementId))
+      && rebuiltClients.some((client) => String(client.id) === String(item.clientId))),
+  ]
+  useSubmissions.setState({ items: rebuiltSubmissions })
+
+  useInterviews.setState({
+    items: [
+      ...seedInterviews,
+      ...interviews.filter((item) =>
+        !seedIds(seedInterviews).has(String(item.id))
+        && rebuiltSubmissions.some((submission) => String(submission.id) === String(item.submissionId))),
+    ],
+  })
+  useOffers.setState({
+    items: [
+      ...seedOffers,
+      ...offers.filter((item) =>
+        !seedIds(seedOffers).has(String(item.id))
+        && rebuiltSubmissions.some((submission) => String(submission.id) === String(item.submissionId))
+        && rebuiltCandidates.some((candidate) => String(candidate.id) === String(item.candidateId))
+        && rebuiltRequirements.some((requirement) => String(requirement.id) === String(item.requirementId))
+        && rebuiltClients.some((client) => String(client.id) === String(item.clientId))),
+    ],
+  })
+}
+
+reconcileRecruitmentLinks()
+
+export const getCandidateById = (id?: string | number | null) =>
+  useCandidates.getState().items.find((item) => String(item.id) === String(id ?? ''))
+
+export const getClientById = (id?: string | number | null) =>
+  useClients.getState().items.find((item) => String(item.id) === String(id ?? ''))
+
+export const getRequirementById = (id?: string | number | null) =>
+  useRequirements.getState().items.find((item) => String(item.id) === String(id ?? ''))
+
+export const getSubmissionById = (id?: string | number | null) =>
+  useSubmissions.getState().items.find((item) => String(item.id) === String(id ?? ''))
+
+export const deletedRecordLabel = (id?: string | number | null) =>
+  `Record deleted (ID: ${String(id ?? '')})`
