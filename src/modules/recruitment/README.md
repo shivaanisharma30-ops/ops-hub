@@ -22,3 +22,11 @@ Start here:
 Already declared in `index.tsx`. Recruiters see only their own records: filter by `recruiterId === me.id` as `Requirements.tsx` does. Wrap salary/CTC with `<Can permission="recruitment.salary.view">`.
 
 Joining dates: push them into central reminders with `useReminders.getState().add({ category: 'hr', module: 'recruitment', ... })`.
+
+## Candidate CV storage
+
+Candidate CV files are stored only in this user's browser IndexedDB until a real backend exists. Candidate records keep only file metadata (`cvFileName`, `cvFileSize`, `cvFileType`, `cvUploadedAt`, `cvFileId`) and CV bytes are not stored in localStorage.
+
+## Offer documents
+
+Candidate CVs, offer letters and NDAs are stored only in the user's browser until a real back end exists. Records keep file metadata in recruitment data and file contents in IndexedDB; contents are not stored in localStorage.

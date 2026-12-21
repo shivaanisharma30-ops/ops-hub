@@ -1,16 +1,13 @@
 import { Users } from 'lucide-react'
 import { defineModule } from '@/core/registry'
-import { ComingSoon } from '@/components/ui'
 import { Requirements } from '@/modules/recruitment/pages/Requirements'
+import { Candidates } from '@/modules/recruitment/pages/Candidates'
+import { Submissions } from '@/modules/recruitment/pages/Submissions'
+import { Interviews } from '@/modules/recruitment/pages/Interviews'
+import { Offers } from '@/modules/recruitment/pages/Offers'
+import { Reports } from '@/modules/recruitment/pages/Reports'
+import { Clients } from '@/modules/recruitment/pages/Clients'
 import { useRequirements } from '@/modules/recruitment/data'
-
-/**
- * Section 3: Recruitment Management. Owner: Soundarya
- * Replace each <ComingSoon> with your real page as you build it.
- */
-const todo = (feature: string, purpose: string) => (
-  <ComingSoon feature={feature} purpose={purpose} owner="Soundarya" />
-)
 
 export default defineModule({
   id: 'recruitment',
@@ -25,55 +22,41 @@ export default defineModule({
     {
       path: 'candidates',
       label: 'Candidates',
-      element: todo(
-        'Candidate CV Database',
-        'Upload, parse, store, search and manage candidate profiles, with duplicate detection and CV history.',
-      ),
+      element: Candidates,
     },
     {
       path: 'clients',
       label: 'Clients',
-      element: todo('Client Database', 'Maintain client details and associated requirements.'),
+      element: Clients,
     },
     {
       path: 'submissions',
       label: 'Submissions',
-      element: todo(
-        'Candidate Submission Tracker',
-        'Client-wise submission history; prevent duplicate submissions.',
-      ),
+      element: Submissions,
     },
     {
       path: 'interviews',
       label: 'Interviews',
-      element: todo('Interview Tracker', 'Schedule interviews and record feedback and status.'),
+      element: Interviews,
     },
     {
       path: 'offers',
       label: 'Offers & joining',
-      permission: 'recruitment.salary.view',
-      element: todo(
-        'Offer & Joining Tracker',
-        'Track CTC, offer status, joining dates and documents. Restricted: salary data.',
-      ),
+      element: Offers,
     },
     {
       path: 'reports',
       label: 'Reports',
-      permission: 'recruitment.reports.view',
-      element: todo(
-        'Recruiter Dashboard & Reports',
-        'Recruiter performance: submissions, interviews, selections and closures.',
-      ),
+      element: Reports,
     },
   ],
   // Role-based access from section 3.2 of the requirements doc.
   permissions: {
-    recruiter: ['recruitment.view'],
-    senior_recruiter: ['recruitment.view', 'recruitment.team.view'],
+    recruiter: ['recruitment.view', 'recruitment.offer_letter.view', 'recruitment.candidate_document.view'],
+    senior_recruiter: ['recruitment.view', 'recruitment.team.view', 'recruitment.offer_letter.view', 'recruitment.client.confidential.view', 'recruitment.candidate_document.view'],
     recruitment_manager: ['recruitment.*'],
-    management: ['recruitment.view', 'recruitment.reports.view', 'recruitment.salary.view'],
-    hr_admin: ['recruitment.view', 'recruitment.salary.view'],
+    management: ['recruitment.view', 'recruitment.reports.view', 'recruitment.salary.view', 'recruitment.offer_letter.view', 'recruitment.client.confidential.view', 'recruitment.candidate_document.view'],
+    hr_admin: ['recruitment.view', 'recruitment.salary.view', 'recruitment.offer_letter.view', 'recruitment.client.confidential.view', 'recruitment.candidate_document.view'],
   },
   HomeWidget: () => {
     const open = useRequirements((s) => s.items).filter((r) => r.stage !== 'closed')
