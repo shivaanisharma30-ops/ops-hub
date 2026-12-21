@@ -14,7 +14,7 @@ const openDatabase = () =>
     request.onsuccess = () => resolve(request.result)
   })
 
-export const storeCandidateCv = async (id: string, file: Blob) => {
+export const storeRecruitmentFile = async (id: string, file: Blob) => {
   const db = await openDatabase()
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction(STORE_NAME, 'readwrite')
@@ -25,7 +25,7 @@ export const storeCandidateCv = async (id: string, file: Blob) => {
   db.close()
 }
 
-export const getCandidateCv = async (id: string) => {
+export const getRecruitmentFile = async (id: string) => {
   const db = await openDatabase()
   const file = await new Promise<Blob | undefined>((resolve, reject) => {
     const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(id)
@@ -36,7 +36,7 @@ export const getCandidateCv = async (id: string) => {
   return file
 }
 
-export const deleteCandidateCv = async (id: string) => {
+export const deleteRecruitmentFile = async (id: string) => {
   const db = await openDatabase()
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction(STORE_NAME, 'readwrite')
@@ -46,3 +46,7 @@ export const deleteCandidateCv = async (id: string) => {
   })
   db.close()
 }
+
+export const storeCandidateCv = storeRecruitmentFile
+export const getCandidateCv = getRecruitmentFile
+export const deleteCandidateCv = deleteRecruitmentFile

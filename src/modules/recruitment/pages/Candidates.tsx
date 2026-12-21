@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Board,
   BoardToolbar,
@@ -28,6 +28,7 @@ import {
 } from '@/modules/recruitment/data'
 import { canManageRecruitmentRecord, ConfirmDeleteModal } from '@/modules/recruitment/RecruitmentCrud'
 import { deleteCandidateCv, getCandidateCv, storeCandidateCv } from '@/modules/recruitment/cvStorage'
+import { FileUpload } from '@/modules/recruitment/components/FileUpload'
 
 type CandidateDraft = {
   name: string
@@ -96,39 +97,18 @@ function CandidateForm({
   const [draft, setDraft] = useState<CandidateDraft>(draftFromCandidate(candidate))
   const [selectedFile, setSelectedFile] = useState<File>()
   const [removeCv, setRemoveCv] = useState(false)
-  const [fileError, setFileError] = useState('')
   const [saving, setSaving] = useState(false)
-  const fileInput = useRef<HTMLInputElement>(null)
-
   useEffect(() => {
     if (open) {
       setDraft(draftFromCandidate(candidate))
       setSelectedFile(undefined)
       setRemoveCv(false)
-      setFileError('')
     }
   }, [open, candidate])
 
   const close = () => {
     setDraft(draftFromCandidate())
     onClose()
-  }
-
-  const chooseFile = (file?: File) => {
-    if (!file) return
-    const allowed = ['.pdf', '.doc', '.docx']
-    const lowerName = file.name.toLowerCase()
-    if (!allowed.some((extension) => lowerName.endsWith(extension))) {
-      setFileError('Choose a PDF, DOC or DOCX file.')
-      return
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setFileError('The CV must be 5 MB or smaller.')
-      return
-    }
-    setFileError('')
-    setSelectedFile(file)
-    setRemoveCv(false)
   }
 
   const save = async () => {
@@ -170,30 +150,17 @@ function CandidateForm({
           />
         </Field>
         <Field label="CV" className="col-span-2">
-          <div
-            className="rounded-lg border border-dashed border-line p-3"
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={(event) => { event.preventDefault(); chooseFile(event.dataTransfer.files[0]) }}
-          >
-            <input ref={fileInput} className="hidden" type="file" accept=".pdf,.doc,.docx" onChange={(event) => chooseFile(event.target.files?.[0])} />
-            <Button size="sm" variant="secondary" onClick={() => fileInput.current?.click()}>
-              {candidate?.cvFileId && !selectedFile && !removeCv ? 'Replace' : 'Choose file'}
-            </Button>
-            {selectedFile ? (
-              <div className="mt-2 flex items-center justify-between gap-2 text-sm">
-                <span>{selectedFile.name} ({Math.max(0.1, selectedFile.size / 1024 / 1024).toFixed(1)} MB)</span>
-                <Button size="sm" variant="ghost" onClick={() => setSelectedFile(undefined)}>Remove</Button>
-              </div>
-            ) : !removeCv && draft.cvFileName ? (
-              <div className="mt-2 flex items-center justify-between gap-2 text-sm">
-                <span>{draft.cvFileName}{draft.cvFileSize ? ` (${(draft.cvFileSize / 1024 / 1024).toFixed(1)} MB)` : ''}</span>
-                <Button size="sm" variant="ghost" onClick={() => setRemoveCv(true)}>Remove</Button>
-              </div>
-            ) : (
-              <p className="mt-2 text-xs text-ink-500">PDF, DOC or DOCX, maximum 5 MB.</p>
-            )}
-            {fileError && <p className="mt-2 text-sm text-tone-red">{fileError}</p>}
-          </div>
+          <FileUpload
+            label="CV"
+            existingName={removeCv ? undefined : draft.cvFileName}
+            existingSize={draft.cvFileSize}
+            existingFileId={removeCv ? undefined : draft.cvFileId}
+            resetKey={`${open}-${candidate?.id ?? 'new'}-${draft.cvFileId ?? ''}`}
+            onChange={(file, removeExisting) => {
+              setSelectedFile(file)
+              setRemoveCv(!!removeExisting)
+            }}
+          />
         </Field>
         <Field label="Stage">
           <Select value={draft.stage} options={CANDIDATE_STAGES} onChange={(e) => setDraft((p) => ({ ...p, stage: e.target.value as Candidate['stage'] }))} />

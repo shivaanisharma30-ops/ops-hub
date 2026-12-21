@@ -3,6 +3,7 @@ import { CheckCircle, CircleDollarSign, Clock3, TrendingUp } from 'lucide-react'
 import {
   Board,
   BoardToolbar,
+  Badge,
   Button,
   Field,
   Input,
@@ -15,7 +16,7 @@ import {
 import { Can } from '@/core/auth/Can'
 import { useCan, useCurrentUser } from '@/core/auth/authStore'
 import { logActivity } from '@/core/activity/activityStore'
-import { todayStr } from '@/core/utils'
+import { todayStr, uid } from '@/core/utils'
 import {
   OFFER_STATUSES,
   useCandidates,
@@ -27,12 +28,21 @@ import {
   type Submission,
 } from '@/modules/recruitment/data'
 import { canManageRecruitmentRecord, ConfirmDeleteModal } from '@/modules/recruitment/RecruitmentCrud'
+import { FileUpload } from '@/modules/recruitment/components/FileUpload'
+import { deleteRecruitmentFile, getRecruitmentFile, storeRecruitmentFile } from '@/modules/recruitment/cvStorage'
 
 type OfferDraft = {
   submissionId: string
   offerDate: string
   offeredCtc: string
   offerLetterFileName: string
+  offerLetterFileId: string
+  offerLetterFileSize?: number
+  offerLetterUploadedAt: string
+  ndaFileName: string
+  ndaFileId: string
+  ndaFileSize?: number
+  ndaUploadedAt: string
   status: Offer['status']
   expectedJoiningDate: string
   actualJoiningDate: string
@@ -44,6 +54,13 @@ const draftFromOffer = (offer?: Offer): OfferDraft => ({
   offerDate: offer?.offerDate ?? todayStr(),
   offeredCtc: offer ? String(offer.offeredCtc) : '',
   offerLetterFileName: offer?.offerLetterFileName ?? '',
+  offerLetterFileId: offer?.offerLetterFileId ?? '',
+  offerLetterFileSize: offer?.offerLetterFileSize,
+  offerLetterUploadedAt: offer?.offerLetterUploadedAt ?? '',
+  ndaFileName: offer?.ndaFileName ?? '',
+  ndaFileId: offer?.ndaFileId ?? '',
+  ndaFileSize: offer?.ndaFileSize,
+  ndaUploadedAt: offer?.ndaUploadedAt ?? '',
   status: offer?.status ?? 'offer_made',
   expectedJoiningDate: offer?.expectedJoiningDate ?? '',
   actualJoiningDate: offer?.actualJoiningDate ?? '',
@@ -64,9 +81,14 @@ export function Offers() {
   const canSeeSalary = useCan('recruitment.salary.view')
   const canSeeLetters = useCan('recruitment.offer_letter.view')
   const [q, setQ] = useState('')
+  const [documentFilter, setDocumentFilter] = useState('all')
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Offer>()
   const [draft, setDraft] = useState<OfferDraft>(draftFromOffer())
+  const [offerLetterFile, setOfferLetterFile] = useState<File>()
+  const [ndaFile, setNdaFile] = useState<File>()
+  const [removeOfferLetter, setRemoveOfferLetter] = useState(false)
+  const [removeNda, setRemoveNda] = useState(false)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState<Offer>()
   const [notice, setNotice] = useState('')
@@ -85,6 +107,10 @@ export function Offers() {
   const openModal = (offer?: Offer) => {
     setEditing(offer)
     setDraft(draftFromOffer(offer))
+    setOfferLetterFile(undefined)
+    setNdaFile(undefined)
+    setRemoveOfferLetter(false)
+    setRemoveNda(false)
     setError('')
     setModalOpen(true)
   }
@@ -105,7 +131,7 @@ export function Offers() {
   const selectedClient = clients.find((client) => client.id === selectedSubmission?.clientId)
     ?? selectedRequirement?.client
 
-  const save = () => {
+  const save = async () => {
     if (!draft.submissionId || !draft.offerDate) {
       setError('Choose a submission and offer date.')
       return
@@ -121,6 +147,39 @@ export function Offers() {
       draft.notes = `${draft.notes}${draft.notes ? '\n' : ''}${reason.trim()}`
     }
 
+    let offerLetter = {
+      offerLetterFileId: draft.offerLetterFileId || undefined,
+      offerLetterFileName: draft.offerLetterFileName || undefined,
+      offerLetterFileSize: draft.offerLetterFileSize,
+      offerLetterUploadedAt: draft.offerLetterUploadedAt || undefined,
+    }
+    let nda = {
+      ndaFileId: draft.ndaFileId || undefined,
+      ndaFileName: draft.ndaFileName || undefined,
+      ndaFileSize: draft.ndaFileSize,
+      ndaUploadedAt: draft.ndaUploadedAt || undefined,
+    }
+
+    if (removeOfferLetter) {
+      if (draft.offerLetterFileId) await deleteRecruitmentFile(draft.offerLetterFileId)
+      offerLetter = { offerLetterFileId: undefined, offerLetterFileName: undefined, offerLetterFileSize: undefined, offerLetterUploadedAt: undefined }
+    } else if (offerLetterFile) {
+      const id = `offer-letter-${uid()}`
+      await storeRecruitmentFile(id, offerLetterFile)
+      if (draft.offerLetterFileId && draft.offerLetterFileId !== id) await deleteRecruitmentFile(draft.offerLetterFileId)
+      offerLetter = { offerLetterFileId: id, offerLetterFileName: offerLetterFile.name, offerLetterFileSize: offerLetterFile.size, offerLetterUploadedAt: new Date().toISOString() }
+    }
+
+    if (removeNda) {
+      if (draft.ndaFileId) await deleteRecruitmentFile(draft.ndaFileId)
+      nda = { ndaFileId: undefined, ndaFileName: undefined, ndaFileSize: undefined, ndaUploadedAt: undefined }
+    } else if (ndaFile) {
+      const id = `nda-${uid()}`
+      await storeRecruitmentFile(id, ndaFile)
+      if (draft.ndaFileId && draft.ndaFileId !== id) await deleteRecruitmentFile(draft.ndaFileId)
+      nda = { ndaFileId: id, ndaFileName: ndaFile.name, ndaFileSize: ndaFile.size, ndaUploadedAt: new Date().toISOString() }
+    }
+
     const fields = {
       submissionId: submission.id,
       candidateId: submission.candidateId,
@@ -129,7 +188,8 @@ export function Offers() {
       recruiterId: submission.recruiterId,
       offerDate: draft.offerDate,
       offeredCtc: Number(draft.offeredCtc || 0),
-      offerLetterFileName: draft.offerLetterFileName,
+      ...offerLetter,
+      ...nda,
       status: draft.status,
       expectedJoiningDate: draft.expectedJoiningDate,
       actualJoiningDate: draft.actualJoiningDate,
@@ -162,6 +222,47 @@ export function Offers() {
     const anchor = document.createElement('a')
     anchor.href = url
     anchor.download = 'recruitment-offers.csv'
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const openDocument = async (offer: Offer, kind: 'offer' | 'nda') => {
+    const id = kind === 'offer' ? offer.offerLetterFileId : offer.ndaFileId
+    if (!id) return
+    const blob = await getRecruitmentFile(id)
+    if (!blob) {
+      setNotice('Document file was not found in browser storage.')
+      return
+    }
+    logActivity({
+      module: 'recruitment',
+      action: 'viewed',
+      entity: kind === 'offer' ? 'recruitment.offer.offerLetter' : 'recruitment.offer.nda',
+      entityId: offer.id,
+      detail: `Viewed ${kind === 'offer' ? 'offer letter' : 'NDA'}`,
+    })
+    window.open(URL.createObjectURL(blob), '_blank', 'noopener,noreferrer')
+  }
+
+  const downloadDocument = async (offer: Offer, kind: 'offer' | 'nda') => {
+    const id = kind === 'offer' ? offer.offerLetterFileId : offer.ndaFileId
+    if (!id) return
+    const blob = await getRecruitmentFile(id)
+    if (!blob) {
+      setNotice('Document file was not found in browser storage.')
+      return
+    }
+    logActivity({
+      module: 'recruitment',
+      action: 'downloaded',
+      entity: kind === 'offer' ? 'recruitment.offer.offerLetter' : 'recruitment.offer.nda',
+      entityId: offer.id,
+      detail: `Downloaded ${kind === 'offer' ? 'offer letter' : 'NDA'}`,
+    })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = kind === 'offer' ? (offer.offerLetterFileName || 'Offer letter') : (offer.ndaFileName || 'NDA')
     anchor.click()
     URL.revokeObjectURL(url)
   }
@@ -207,24 +308,79 @@ export function Offers() {
       </div>
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <BoardToolbar search={q} onSearch={setQ} newLabel="Add offer" onNew={() => openModal()} />
+          <BoardToolbar search={q} onSearch={setQ} newLabel="Add offer" onNew={() => openModal()}>
+            <Select
+              value={documentFilter}
+              options={[
+                { value: 'all', label: 'All offer documents' },
+                { value: 'missing-letter', label: 'Missing offer letter' },
+                { value: 'missing-nda', label: 'Missing NDA' },
+              ]}
+              onChange={(event) => setDocumentFilter(event.target.value)}
+            />
+          </BoardToolbar>
         </div>
         <Button size="sm" variant="secondary" onClick={exportRestricted}>Export</Button>
       </div>
       <Board
-        rows={searchRows(rows, q, (row) => `${row.candidateName} ${row.clientName} ${row.requirementTitle}`)}
+        rows={searchRows(
+          rows.filter((row) => documentFilter === 'missing-letter'
+            ? !row.offerLetterFileId
+            : documentFilter === 'missing-nda'
+              ? !row.ndaFileId
+              : true),
+          q,
+          (row) => `${row.candidateName} ${row.clientName} ${row.requirementTitle}`,
+        )}
         groups={OFFER_STATUSES.map(({ value, label, tone }) => ({ id: value, label, tone }))}
         groupOf={(row) => row.status}
         titleHeader="Candidate"
         title={(row) => (
-          <div className="flex items-center justify-between gap-2">
-            <span className={overdue(row) ? 'text-tone-red' : undefined}>{row.candidateName}</span>
-            {canManageRecruitmentRecord(me, row.recruiterId) && (
-              <span className="flex gap-1">
-                <Button size="sm" variant="secondary" onClick={(event) => { event.stopPropagation(); openModal(row) }}>Edit</Button>
-                <Button size="sm" variant="danger" onClick={(event) => { event.stopPropagation(); setDeleting(row) }}>Delete</Button>
-              </span>
-            )}
+          <div className="min-w-0 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className={overdue(row) ? 'text-tone-red' : undefined}>{row.candidateName}</span>
+              {canManageRecruitmentRecord(me, row.recruiterId) && (
+                <span className="flex gap-1">
+                  <Button size="sm" variant="secondary" onClick={(event) => { event.stopPropagation(); openModal(row) }}>Edit</Button>
+                  <Button size="sm" variant="danger" onClick={(event) => { event.stopPropagation(); setDeleting(row) }}>Delete</Button>
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <Can
+                permission="recruitment.offer_letter.view"
+                fallback={
+                  <>
+                    <Badge tone={row.offerLetterFileId ? 'green' : 'red'}>{row.offerLetterFileId ? 'Offer letter uploaded' : 'Offer letter Missing'}</Badge>
+                    <Badge tone={row.ndaFileId ? 'green' : 'red'}>{row.ndaFileId ? 'NDA signed' : 'NDA Missing'}</Badge>
+                  </>
+                }
+              >
+                {canManageRecruitmentRecord(me, row.recruiterId) ? (
+                  <>
+                    <Badge tone={row.offerLetterFileId ? 'green' : 'red'}>{row.offerLetterFileId ? 'Offer letter uploaded' : 'Offer letter Missing'}</Badge>
+                    {row.offerLetterFileId && (
+                      <>
+                        <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); void openDocument(row, 'offer') }}>View</Button>
+                        <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); void downloadDocument(row, 'offer') }}>Download</Button>
+                      </>
+                    )}
+                    <Badge tone={row.ndaFileId ? 'green' : 'red'}>{row.ndaFileId ? 'NDA signed' : 'NDA Missing'}</Badge>
+                    {row.ndaFileId && (
+                      <>
+                        <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); void openDocument(row, 'nda') }}>View</Button>
+                        <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); void downloadDocument(row, 'nda') }}>Download</Button>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Badge tone={row.offerLetterFileId ? 'green' : 'red'}>{row.offerLetterFileId ? 'Offer letter uploaded' : 'Offer letter Missing'}</Badge>
+                    <Badge tone={row.ndaFileId ? 'green' : 'red'}>{row.ndaFileId ? 'NDA signed' : 'NDA Missing'}</Badge>
+                  </>
+                )}
+              </Can>
+            </div>
           </div>
         )}
         emptyText="No offers"
@@ -261,7 +417,7 @@ export function Offers() {
         footer={
           <>
             <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button onClick={save}>{editing ? 'Save offer' : 'Add offer'}</Button>
+            <Button onClick={() => void save()}>{editing ? 'Save offer' : 'Add offer'}</Button>
           </>
         }
       >
@@ -298,7 +454,32 @@ export function Offers() {
             <Field label="Offered CTC (LPA)" className="col-span-2"><Input type="number" value={draft.offeredCtc} onChange={(event) => setDraft((previous) => ({ ...previous, offeredCtc: event.target.value }))} /></Field>
           </Can>
           <Can permission="recruitment.offer_letter.view">
-            <Field label="Offer letter file" className="col-span-2"><Input value={draft.offerLetterFileName} onChange={(event) => setDraft((previous) => ({ ...previous, offerLetterFileName: event.target.value }))} /></Field>
+            <Field label="Offer Letter" className="col-span-2">
+              <FileUpload
+                label="Offer Letter"
+                existingName={removeOfferLetter ? undefined : draft.offerLetterFileName}
+                existingSize={draft.offerLetterFileSize}
+                existingFileId={removeOfferLetter ? undefined : draft.offerLetterFileId}
+                resetKey={`${editing?.id ?? 'new'}-${draft.offerLetterFileId ?? ''}`}
+                onChange={(file, removeExisting) => {
+                  setOfferLetterFile(file)
+                  setRemoveOfferLetter(!!removeExisting)
+                }}
+              />
+            </Field>
+            <Field label="NDA" className="col-span-2">
+              <FileUpload
+                label="NDA"
+                existingName={removeNda ? undefined : draft.ndaFileName}
+                existingSize={draft.ndaFileSize}
+                existingFileId={removeNda ? undefined : draft.ndaFileId}
+                resetKey={`${editing?.id ?? 'new'}-nda-${draft.ndaFileId ?? ''}`}
+                onChange={(file, removeExisting) => {
+                  setNdaFile(file)
+                  setRemoveNda(!!removeExisting)
+                }}
+              />
+            </Field>
           </Can>
           <Field label="Expected joining date"><Input type="date" value={draft.expectedJoiningDate} onChange={(event) => setDraft((previous) => ({ ...previous, expectedJoiningDate: event.target.value }))} /></Field>
           <Field label="Actual joining date"><Input type="date" value={draft.actualJoiningDate} onChange={(event) => setDraft((previous) => ({ ...previous, actualJoiningDate: event.target.value }))} /></Field>
@@ -307,7 +488,21 @@ export function Offers() {
         </div>
       </Modal>
       {deleting && (
-        <ConfirmDeleteModal open entity="offer" name={`for ${candidates.find((item) => item.id === deleting.candidateId)?.name ?? 'Unknown candidate'}`} onCancel={() => setDeleting(undefined)} onConfirm={() => { removeOffer(deleting.id); setDeleting(undefined); setNotice('Offer deleted successfully.') }} />
+        <ConfirmDeleteModal
+          open
+          entity="offer"
+          name={`for ${candidates.find((item) => item.id === deleting.candidateId)?.name ?? 'Unknown candidate'}`}
+          onCancel={() => setDeleting(undefined)}
+          onConfirm={() => {
+            void (async () => {
+              if (deleting.offerLetterFileId) await deleteRecruitmentFile(deleting.offerLetterFileId)
+              if (deleting.ndaFileId) await deleteRecruitmentFile(deleting.ndaFileId)
+              removeOffer(deleting.id)
+              setDeleting(undefined)
+              setNotice('Offer deleted successfully.')
+            })()
+          }}
+        />
       )}
     </>
   )

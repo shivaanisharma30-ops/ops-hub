@@ -88,7 +88,14 @@ export interface Offer extends Entity {
   recruiterId: string
   offerDate: string
   offeredCtc: number
-  offerLetterFileName: string
+  offerLetterFileId?: string
+  offerLetterFileName?: string
+  offerLetterFileSize?: number
+  offerLetterUploadedAt?: string
+  ndaFileId?: string
+  ndaFileName?: string
+  ndaFileSize?: number
+  ndaUploadedAt?: string
   status: 'offer_made' | 'negotiating' | 'accepted' | 'declined' | 'joined' | 'no_show' | 'dropped'
   expectedJoiningDate: string
   actualJoiningDate: string

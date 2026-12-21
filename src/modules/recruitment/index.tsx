@@ -52,7 +52,7 @@ export default defineModule({
   ],
   // Role-based access from section 3.2 of the requirements doc.
   permissions: {
-    recruiter: ['recruitment.view', 'recruitment.candidate_document.view'],
+    recruiter: ['recruitment.view', 'recruitment.offer_letter.view', 'recruitment.candidate_document.view'],
     senior_recruiter: ['recruitment.view', 'recruitment.team.view', 'recruitment.offer_letter.view', 'recruitment.client.confidential.view', 'recruitment.candidate_document.view'],
     recruitment_manager: ['recruitment.*'],
     management: ['recruitment.view', 'recruitment.reports.view', 'recruitment.salary.view', 'recruitment.offer_letter.view', 'recruitment.client.confidential.view', 'recruitment.candidate_document.view'],
