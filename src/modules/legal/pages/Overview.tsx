@@ -1,5 +1,6 @@
-
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
+import { addDays, format, parseISO } from 'date-fns'
+import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -9,412 +10,407 @@ import {
   FileText,
   PenLine,
   RefreshCw,
+  Send,
 } from 'lucide-react'
 
-import { useContracts } from '@/modules/legal/data'
+import { Badge, Board, Button, Card, EmptyState, StatCard } from '@/components/ui'
+import { useCan, useCurrentUser } from '@/core/auth/authStore'
+import { daysUntil, formatDate, formatMoney } from '@/core/utils'
+import { useContractApprovals } from '@/modules/legal/approvals'
+import {
+  useContracts,
+  useContractComments,
+  useContractSignatories,
+  useLegalApprovals,
+  useContractRequests,
+  type Contract,
+} from '@/modules/legal/data'
+import { daysToExpiry, daysToNotice, noticeDeadline } from '@/modules/legal/lib/dates'
 import { migrateContracts } from '@/modules/legal/lib/migration'
+import { visibleLegalContracts } from '@/modules/legal/lib/access'
 
-function formatDate(value?: string) {
-  if (!value) return 'Date not set'
-
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) return 'Date not set'
-
-  return date.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  })
+interface AttentionItem {
+  id: string
+  contractId: string
+  title: string
+  kind: string
+  dueDate?: string
+  ownerId: string
+  urgency: number
+  tone: 'red' | 'orange' | 'blue' | 'purple'
 }
 
-function getDaysRemaining(value?: string) {
-  if (!value) return null
+const TERMINAL_STATUSES = new Set(['terminated', 'archived', 'expired', 'renewed', 'rejected'])
 
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return null
-
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  date.setHours(0, 0, 0, 0)
-
-  return Math.ceil((date.getTime() - today.getTime()) / 86400000)
-}
-
-const statusStyles: Record<string, string> = {
-  draft: 'bg-gray-100 text-gray-700',
-  legal_review: 'bg-purple-100 text-purple-700',
-  pending_approval: 'bg-purple-100 text-purple-700',
-  approved: 'bg-blue-100 text-blue-700',
-  out_for_signature: 'bg-blue-100 text-blue-700',
-  partially_signed: 'bg-orange-100 text-orange-700',
-  active: 'bg-green-100 text-green-700',
-  expiring_soon: 'bg-orange-100 text-orange-700',
-  renewed: 'bg-green-100 text-green-700',
-  expired: 'bg-red-100 text-red-700',
-  terminated: 'bg-gray-100 text-gray-500',
-  rejected: 'bg-red-100 text-red-700',
-  archived: 'bg-gray-100 text-gray-500',
-}
-
-const statusLabels: Record<string, string> = {
-  draft: 'Draft',
-  legal_review: 'Legal review',
-  pending_approval: 'Pending approval',
-  approved: 'Approved',
-  out_for_signature: 'Awaiting signature',
-  partially_signed: 'Partially signed',
-  active: 'Active',
-  expiring_soon: 'Expiring soon',
-  renewed: 'Renewed',
-  expired: 'Expired',
-  terminated: 'Terminated',
-  rejected: 'Rejected',
-  archived: 'Archived',
+function isActiveContract(contract: Contract) {
+  return ['active', 'expiring_soon'].includes(contract.status)
 }
 
 export default function Overview() {
   const contracts = useContracts((state) => state.items)
+  const requests = useContractRequests((state) => state.items)
+  const approvals = useContractApprovals((state) => state.items)
+  const approvalSteps = useLegalApprovals((state) => state.items)
+  const comments = useContractComments((state) => state.items)
+  const signatories = useContractSignatories((state) => state.items)
+  const currentUser = useCurrentUser()
+  const canEdit = useCan('legal.edit')
+  const navigate = useNavigate()
+  const visibleContracts = useMemo(
+    () => visibleLegalContracts(contracts, requests, currentUser.id, canEdit),
+    [canEdit, contracts, currentUser.id, requests],
+  )
+  const visibleContractIds = useMemo(
+    () => new Set(visibleContracts.map((contract) => contract.id)),
+    [visibleContracts],
+  )
+
   useEffect(() => {
     migrateContracts()
   }, [])
 
-  const total = contracts.length
-  const active = contracts.filter((c) => c.status === 'active').length
-  const drafts = contracts.filter((c) => c.status === 'draft').length
-  const reviews = contracts.filter((c) => c.status === 'legal_review').length
-  const approvals = contracts.filter((c) => c.status === 'pending_approval').length
-  const signatures = contracts.filter(
-    (c) => c.status === 'out_for_signature' || c.status === 'partially_signed',
-  ).length
+  const activeContracts = visibleContracts.filter(isActiveContract)
+  const pendingMyApprovals = [
+    ...approvals.filter((approval) => approval.approverId === currentUser.id && approval.status === 'pending'),
+    ...approvalSteps.filter((approval) => approval.approverId === currentUser.id && approval.status === 'pending'),
+  ].filter((approval) => visibleContractIds.has(approval.contractId))
+  const visibleMentionComments = comments.filter(
+    (comment) =>
+      !comment.resolved &&
+      comment.mentions.includes(currentUser.id) &&
+      visibleContractIds.has(comment.contractId),
+  )
+  const outForSignature = visibleContracts.filter(
+    (contract) =>
+      contract.status === 'out_for_signature' ||
+      contract.status === 'partially_signed' ||
+      signatories.some(
+        (signatory) =>
+          signatory.contractId === contract.id &&
+          (signatory.status === 'sent' || signatory.status === 'viewed'),
+      ),
+  )
+  const expiring30 = activeContracts.filter((contract) => {
+    const days = daysToExpiry(contract)
+    return days !== undefined && days >= 0 && days <= 30
+  })
+  const expiring90 = activeContracts.filter((contract) => {
+    const days = daysToExpiry(contract)
+    return days !== undefined && days >= 0 && days <= 90
+  })
+  const notice30 = activeContracts.filter((contract) => {
+    const days = daysToNotice(contract)
+    return days !== undefined && days >= 0 && days <= 30
+  })
+  const activeValueByCurrency = activeContracts.reduce<Record<string, number>>((totals, contract) => {
+    if (contract.value !== undefined) {
+      const currency = contract.currency ?? 'GBP'
+      totals[currency] = (totals[currency] ?? 0) + contract.value
+    }
+    return totals
+  }, {})
 
-  const upcomingContracts = contracts
-    .map((contract) => {
-      const milestones = [
-        {
-          date: contract.renewalDate,
-          label: 'Renewal',
-        },
-        {
-          date: contract.endDate,
-          label: 'Expiry',
-        },
-      ]
-        .filter((item) => {
-          const days = getDaysRemaining(item.date)
-          return days !== null && days >= 0
+  const attentionItems = useMemo(() => {
+    const items: AttentionItem[] = []
+    visibleContracts.forEach((contract) => {
+      if (TERMINAL_STATUSES.has(contract.status) || contract.ownerId !== currentUser.id) return
+      const expiryDays = daysToExpiry(contract)
+      const noticeDays = daysToNotice(contract)
+      if (noticeDays !== undefined && noticeDays < 0) {
+        items.push({
+          id: `notice-${contract.id}`,
+          contractId: contract.id,
+          title: contract.title,
+          kind: 'Notice deadline passed',
+          dueDate: noticeDeadline(contract),
+          ownerId: contract.ownerId,
+          urgency: noticeDays,
+          tone: 'red',
         })
-        .sort(
-          (a, b) =>
-            new Date(a.date!).getTime() - new Date(b.date!).getTime(),
-        )
-
-      return {
-        ...contract,
-        nextMilestone: milestones[0],
+      } else if (expiryDays !== undefined && expiryDays >= 0 && expiryDays <= 90) {
+        items.push({
+          id: `expiry-${contract.id}`,
+          contractId: contract.id,
+          title: contract.title,
+          kind: 'Contract expiring',
+          dueDate: contract.endDate,
+          ownerId: contract.ownerId,
+          urgency: expiryDays,
+          tone: expiryDays <= 30 ? 'orange' : 'blue',
+        })
       }
     })
-    .filter((contract) => contract.nextMilestone)
-    .sort(
-      (a, b) =>
-        new Date(a.nextMilestone!.date!).getTime() -
-        new Date(b.nextMilestone!.date!).getTime(),
-    )
 
-  const expiringSoon = upcomingContracts.filter((contract) => {
-    const days = getDaysRemaining(contract.nextMilestone?.date)
-    return days !== null && days <= 30
-  }).length
+    pendingMyApprovals.forEach((approval) => {
+      const contract = visibleContracts.find((item) => item.id === approval.contractId)
+      if (!contract) return
+      const dueDate = format(addDays(parseISO(approval.createdAt), 2), 'yyyy-MM-dd')
+      items.push({
+        id: `approval-${approval.id}`,
+        contractId: contract.id,
+        title: contract.title,
+        kind: 'Approval assigned to you',
+        dueDate,
+        ownerId: approval.approverId,
+        urgency: daysUntil(dueDate),
+        tone: 'purple',
+      })
+    })
 
-  const statusGroups = [
-    { label: 'Active', count: active, color: 'bg-green-500' },
-    { label: 'Legal review', count: reviews, color: 'bg-purple-500' },
-    { label: 'Awaiting signature', count: signatures, color: 'bg-blue-500' },
-    { label: 'Draft', count: drafts, color: 'bg-gray-400' },
-  ]
+    comments
+      .filter((comment) => !comment.resolved && comment.mentions.includes(currentUser.id))
+      .forEach((comment) => {
+        const contract = visibleContracts.find((item) => item.id === comment.contractId)
+        if (!contract) return
+        items.push({
+          id: `comment-${comment.id}`,
+          contractId: contract.id,
+          title: comment.body.length > 72 ? `${comment.body.slice(0, 69)}…` : comment.body,
+          kind: `Mentioned on ${contract.title}`,
+          dueDate: comment.createdAt.slice(0, 10),
+          ownerId: currentUser.id,
+          urgency: -1,
+          tone: 'orange',
+        })
+      })
 
-  const recentContracts = [...contracts]
-    .sort(
-      (a, b) =>
-        new Date(b.updatedAt).getTime() -
-        new Date(a.updatedAt).getTime(),
-    )
+    return items.sort((a, b) => a.urgency - b.urgency)
+  }, [comments, currentUser.id, pendingMyApprovals, visibleContracts])
+
+  const monthBuckets = useMemo(() => {
+    const today = new Date()
+    return Array.from({ length: 12 }, (_, index) => {
+      const month = new Date(today.getFullYear(), today.getMonth() + index, 1)
+      const key = format(month, 'yyyy-MM')
+      return {
+        key,
+        label: format(month, 'MMM'),
+        expiry: 0,
+        notice: 0,
+      }
+    }).map((bucket) => {
+      const dates = visibleContracts
+        .filter((contract) => !TERMINAL_STATUSES.has(contract.status))
+        .flatMap((contract) => [
+          { date: contract.endDate, kind: 'expiry' as const },
+          { date: noticeDeadline(contract), kind: 'notice' as const },
+        ])
+      dates.forEach(({ date, kind }) => {
+        if (!date) return
+        const days = daysUntil(date)
+        if (days < 0 || days > 365 || date.slice(0, 7) !== bucket.key) return
+        bucket[kind] += 1
+      })
+      return bucket
+    })
+  }, [visibleContracts])
+  const maxMonthlyDeadlines = Math.max(1, ...monthBuckets.map((month) => month.expiry + month.notice))
+
+  const recentContracts = [...visibleContracts]
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
     .slice(0, 5)
 
+  const statusGroups = [
+    { label: 'Active', count: activeContracts.length, color: 'bg-green-500' },
+    { label: 'Legal review', count: visibleContracts.filter((c) => c.status === 'legal_review').length, color: 'bg-purple-500' },
+    { label: 'Awaiting signature', count: outForSignature.length, color: 'bg-blue-500' },
+    { label: 'Draft', count: visibleContracts.filter((c) => c.status === 'draft').length, color: 'bg-gray-400' },
+  ]
+
   const stats = [
-    {
-      label: 'Total contracts',
-      value: total,
-      description: 'All registered contracts',
+    { label: 'Active contracts', value: activeContracts.length, hint: 'Currently in effect', icon: CheckCircle2, tone: 'green' as const },
+    { label: 'Awaiting my action', value: pendingMyApprovals.length + visibleMentionComments.length, hint: 'Approvals and mentions', icon: Clock3, tone: 'purple' as const },
+    { label: 'Out for signature', value: outForSignature.length, hint: 'Awaiting signatures', icon: Send, tone: 'blue' as const },
+    { label: 'Expiring ≤ 30 days', value: expiring30.length, hint: 'Active contracts', icon: AlertTriangle, tone: 'orange' as const },
+    { label: 'Expiring ≤ 90 days', value: expiring90.length, hint: 'Active contracts', icon: CalendarDays, tone: 'orange' as const },
+    { label: 'Notice due ≤ 30 days', value: notice30.length, hint: 'Active contracts', icon: AlertTriangle, tone: 'red' as const },
+    ...Object.entries(activeValueByCurrency).sort(([a], [b]) => a.localeCompare(b)).map(([currency, value]) => ({
+      label: `Active value · ${currency}`,
+      value: formatMoney(value, currency),
+      hint: 'Active contract value',
       icon: FileText,
-      iconStyle: 'bg-blue-50 text-blue-600',
-    },
-    {
-      label: 'Active contracts',
-      value: active,
-      description: 'Currently in effect',
-      icon: CheckCircle2,
-      iconStyle: 'bg-green-50 text-green-600',
-    },
-    {
-      label: 'Pending approval',
-      value: approvals,
-      description: 'Awaiting authorised approval',
-      icon: Clock3,
-      iconStyle: 'bg-purple-50 text-purple-600',
-    },
-    {
-      label: 'Expiring soon',
-      value: expiringSoon,
-      description: 'Within the next 30 days',
-      icon: AlertTriangle,
-      iconStyle: 'bg-orange-50 text-orange-600',
-    },
+      tone: 'teal' as const,
+    })),
   ]
 
   return (
     <div className="space-y-6">
-      {/* Page heading */}
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-900">
-            Legal Overview
-          </h1>
-          <p className="mt-1 text-sm text-gray-500">
-            Monitor contracts, approvals and important legal deadlines.
-          </p>
-        </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="primary"
+          disabled={!canEdit}
+          onClick={() => navigate('/legal/templates?new=1')}
+        >
+          New from template
+        </Button>
+        <Button variant="secondary" disabled={!canEdit} onClick={() => navigate('/legal/contracts?new=1')}>
+          Add existing contract
+        </Button>
+        <Button variant="secondary" onClick={() => navigate('/legal/requests')}>Request a contract</Button>
+      </div>
 
-        <div className="text-sm text-gray-500">
-          {new Date().toLocaleDateString('en-GB', {
-            day: '2-digit',
-            month: 'long',
-            year: 'numeric',
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map((stat) => (
+          <StatCard
+            key={stat.label}
+            label={stat.label}
+            value={stat.value}
+            hint={stat.hint}
+            icon={stat.icon}
+            tone={stat.tone}
+          />
+        ))}
+      </div>
+
+      <Card title="Needs attention">
+        {attentionItems.length === 0 ? (
+          <EmptyState title="Nothing needs your attention" description="Approvals, mentions and upcoming deadlines will appear here." />
+        ) : (
+        <Board
+          rows={attentionItems}
+          titleHeader="Action"
+          title={(item) => (
+            <div className="min-w-0">
+              <p className="truncate">{item.title}</p>
+              <p className="mt-1 truncate text-xs font-normal text-ink-500">{item.kind}</p>
+            </div>
+          )}
+          onRowClick={(item) => navigate(`/legal/contracts/${encodeURIComponent(item.contractId)}`)}
+          columns={[
+            { key: 'due', header: 'Due', type: 'date', value: (item) => item.dueDate },
+            { key: 'owner', header: 'Owner', type: 'person', value: (item) => item.ownerId },
+            {
+              key: 'urgency',
+              header: 'Priority',
+              type: 'custom',
+              render: (item) => <Badge tone={item.tone}>{item.kind}</Badge>,
+            },
+          ]}
+        />
+        )}
+      </Card>
+
+      <Card title="Next 12 months">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-12">
+          {monthBuckets.map((month) => {
+            const total = month.expiry + month.notice
+            return (
+              <div key={month.key} className="rounded-lg bg-canvas p-3">
+                <p className="text-xs font-medium text-ink-600">{month.label}</p>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-line">
+                  <div
+                    className="flex h-full"
+                    style={{ width: `${(total / maxMonthlyDeadlines) * 100}%` }}
+                  >
+                    <span className="h-full bg-tone-orange" style={{ width: `${total ? (month.expiry / total) * 100 : 0}%` }} />
+                    <span className="h-full bg-tone-blue" style={{ width: `${total ? (month.notice / total) * 100 : 0}%` }} />
+                  </div>
+                </div>
+                <p className="mt-2 text-xs text-ink-500">
+                  {month.expiry} expiry · {month.notice} notice
+                </p>
+              </div>
+            )
           })}
         </div>
-      </div>
+      </Card>
 
-      {/* Statistics */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {stats.map((stat) => {
-          const Icon = stat.icon
-
-          return (
-            <div
-              key={stat.label}
-              className="rounded-xl border border-gray-200 bg-white p-5"
-            >
-              <div className="flex items-center justify-between">
-                <p className="text-sm font-medium text-gray-500">
-                  {stat.label}
-                </p>
-                <div className={`rounded-lg p-2 ${stat.iconStyle}`}>
-                  <Icon size={20} />
-                </div>
-              </div>
-
-              <p className="mt-4 text-3xl font-semibold text-gray-900">
-                {stat.value}
-              </p>
-
-              <p className="mt-1 text-xs text-gray-500">
-                {stat.description}
-              </p>
-            </div>
-          )
-        })}
-      </div>
-
-      {/* Status and deadlines */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-gray-200 bg-white p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="font-semibold text-gray-900">
-                Contract status
-              </h2>
-              <p className="mt-1 text-sm text-gray-500">
-                Current distribution of contracts
-              </p>
-            </div>
-            <FileText size={20} className="text-gray-400" />
-          </div>
-
-          <div className="mt-6 space-y-5">
+        <Card title="Contract status">
+          <div className="space-y-5">
             {statusGroups.map((group) => (
               <div key={group.label}>
                 <div className="mb-2 flex justify-between text-sm">
-                  <span className="text-gray-600">{group.label}</span>
-                  <span className="font-medium text-gray-900">
-                    {group.count}
-                  </span>
+                  <span className="text-ink-600">{group.label}</span>
+                  <span className="font-medium text-ink-900">{group.count}</span>
                 </div>
-
-                <div className="h-2 overflow-hidden rounded-full bg-gray-100">
+                <div className="h-2 overflow-hidden rounded-full bg-line">
                   <div
                     className={`h-full rounded-full ${group.color}`}
-                    style={{
-                      width: `${total ? (group.count / total) * 100 : 0}%`,
-                    }}
+                    style={{ width: `${visibleContracts.length ? (group.count / visibleContracts.length) * 100 : 0}%` }}
                   />
                 </div>
               </div>
             ))}
           </div>
-        </section>
+        </Card>
 
-        <section className="rounded-xl border border-gray-200 bg-white p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="font-semibold text-gray-900">
-                Upcoming renewals and expirations
-              </h2>
-              <p className="mt-1 text-sm text-gray-500">
-                Your next contract deadlines
-              </p>
-            </div>
-            <CalendarDays size={20} className="text-gray-400" />
-          </div>
-
-          <div className="mt-5 space-y-4">
-            {upcomingContracts.slice(0, 5).map((contract) => {
-              const days = getDaysRemaining(contract.nextMilestone?.date)
-
-              return (
-                <div
-                  key={contract.id}
-                  className="flex items-center justify-between gap-3 border-b border-gray-100 pb-3 last:border-0 last:pb-0"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-gray-900">
-                      {contract.title}
-                    </p>
-                    <p className="mt-1 text-xs text-gray-500">
-                      {contract.nextMilestone?.label} ·{' '}
-                      {formatDate(contract.nextMilestone?.date)}
-                    </p>
+        <Card title="Upcoming renewals and expirations">
+          <div className="space-y-4">
+            {visibleContracts
+              .filter((contract) => !TERMINAL_STATUSES.has(contract.status))
+              .flatMap((contract) => [
+                { contract, date: contract.renewalDate, label: 'Renewal' },
+                { contract, date: contract.endDate, label: 'Expiry' },
+              ])
+              .filter((item) => item.date && daysUntil(item.date) >= 0)
+              .sort((a, b) => a.date!.localeCompare(b.date!))
+              .slice(0, 5)
+              .map(({ contract, date, label }) => {
+                const days = daysUntil(date!)
+                return (
+                  <div key={`${contract.id}-${label}`} className="flex items-center justify-between gap-3 border-b border-line pb-3 last:border-0 last:pb-0">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-ink-900">{contract.title}</p>
+                      <p className="mt-1 text-xs text-ink-500">{label} · {formatDate(date)}</p>
+                    </div>
+                    <Badge tone={days <= 30 ? 'orange' : 'gray'}>
+                      {days === 0 ? 'Today' : `${days} days`}
+                    </Badge>
                   </div>
-
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
-                      days !== null && days <= 30
-                        ? 'bg-orange-50 text-orange-700'
-                        : 'bg-gray-100 text-gray-600'
-                    }`}
-                  >
-                    {days === 0
-                      ? 'Today'
-                      : days === 1
-                        ? '1 day'
-                        : `${days} days`}
-                  </span>
-                </div>
-              )
-            })}
-
-            {upcomingContracts.length === 0 && (
-              <p className="py-8 text-center text-sm text-gray-500">
-                No upcoming contract deadlines.
-              </p>
+                )
+              })}
+            {visibleContracts.filter((contract) => !TERMINAL_STATUSES.has(contract.status) && contract.endDate && daysUntil(contract.endDate) >= 0).length === 0 && (
+              <EmptyState title="No upcoming deadlines" description="Renewal and expiry dates will appear here." />
             )}
           </div>
-        </section>
+        </Card>
       </div>
 
-      {/* Recent contracts */}
-      <section className="rounded-xl border border-gray-200 bg-white">
-        <div className="flex items-center justify-between border-b border-gray-100 p-6">
-          <div>
-            <h2 className="font-semibold text-gray-900">
-              Recent contracts
-            </h2>
-            <p className="mt-1 text-sm text-gray-500">
-              Recently created or updated contracts
-            </p>
-          </div>
-          <PenLine size={20} className="text-gray-400" />
-        </div>
-
+      <Card title="Recent contracts" action={<PenLine size={18} className="text-ink-400" />}>
         {recentContracts.length > 0 ? (
-          <div className="divide-y divide-gray-100">
+          <div className="divide-y divide-line">
             {recentContracts.map((contract) => (
-              <div
+              <button
                 key={contract.id}
-                className="flex flex-col justify-between gap-3 px-6 py-4 sm:flex-row sm:items-center"
+                type="button"
+                className="flex w-full flex-col justify-between gap-3 py-4 text-left sm:flex-row sm:items-center"
+                onClick={() => navigate(`/legal/contracts/${encodeURIComponent(contract.id)}`)}
               >
                 <div>
-                  <p className="text-sm font-medium text-gray-900">
-                    {contract.title}
-                  </p>
-                  <p className="mt-1 text-xs text-gray-500">
-                    {contract.party} · {contract.contractType}
-                  </p>
+                  <p className="text-sm font-medium text-ink-900">{contract.title}</p>
+                  <p className="mt-1 text-xs text-ink-500">{contract.party} · {contract.contractType}</p>
                 </div>
-
-                <div className="flex items-center gap-3">
-                  <span
-                    className={`rounded-full px-3 py-1 text-xs font-medium ${
-                      statusStyles[contract.status] ??
-                      'bg-gray-100 text-gray-600'
-                    }`}
-                  >
-                    {statusLabels[contract.status] ?? contract.status}
-                  </span>
-                  <span className="text-xs text-gray-400">
-                    {formatDate(contract.updatedAt)}
-                  </span>
-                </div>
-              </div>
+                <span className="text-xs text-ink-400">Updated {formatDate(contract.updatedAt)}</span>
+              </button>
             ))}
           </div>
         ) : (
-          <p className="p-6 text-sm text-gray-500">
-            No contracts have been added yet.
-          </p>
+          <EmptyState title="No contracts to show" description="Contracts you own or requested will appear here." />
         )}
-      </section>
+      </Card>
 
-      {/* Quick links */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <a
-          href="/legal/contracts"
-          className="flex items-center justify-between rounded-xl border border-gray-200 bg-white p-5 transition hover:border-blue-300 hover:bg-blue-50/30"
-        >
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg bg-blue-50 p-2 text-blue-600">
-              <FileText size={20} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-gray-900">
-                Contract tracker
-              </p>
-              <p className="mt-1 text-xs text-gray-500">
-                View and manage all contracts
-              </p>
-            </div>
-          </div>
-          <ArrowUpRight size={18} className="text-gray-400" />
-        </a>
-
-        <a
-          href="/legal/policies"
-          className="flex items-center justify-between rounded-xl border border-gray-200 bg-white p-5 transition hover:border-blue-300 hover:bg-blue-50/30"
-        >
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg bg-purple-50 p-2 text-purple-600">
-              <RefreshCw size={20} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-gray-900">
-                Policies
-              </p>
-              <p className="mt-1 text-xs text-gray-500">
-                Review company policies
-              </p>
-            </div>
-          </div>
-          <ArrowUpRight size={18} className="text-gray-400" />
-        </a>
+        <button type="button" onClick={() => navigate('/legal/contracts')} className="flex items-center justify-between rounded-xl border border-line bg-surface p-5 text-left transition hover:bg-canvas">
+          <span className="flex items-center gap-3">
+            <FileText size={20} className="text-brand-600" />
+            <span>
+              <span className="block text-sm font-semibold text-ink-900">Contract tracker</span>
+              <span className="mt-1 block text-xs text-ink-500">View and manage all contracts</span>
+            </span>
+          </span>
+          <ArrowUpRight size={18} className="text-ink-400" />
+        </button>
+        <button type="button" onClick={() => navigate('/legal/policies')} className="flex items-center justify-between rounded-xl border border-line bg-surface p-5 text-left transition hover:bg-canvas">
+          <span className="flex items-center gap-3">
+            <RefreshCw size={20} className="text-tone-purple" />
+            <span>
+              <span className="block text-sm font-semibold text-ink-900">Policies</span>
+              <span className="mt-1 block text-xs text-ink-500">Review company policies</span>
+            </span>
+          </span>
+          <ArrowUpRight size={18} className="text-ink-400" />
+        </button>
       </div>
     </div>
   )

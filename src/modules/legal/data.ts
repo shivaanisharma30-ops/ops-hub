@@ -132,8 +132,14 @@ export interface LegalApproval extends Entity {
   contractId: string
   approverId: string
   step: number
-  status: 'pending' | 'approved' | 'rejected'
+  workflowId?: string
+  requestedById?: string
+  requestComment?: string
+  legacyApprovalId?: string
+  status: 'pending' | 'approved' | 'rejected' | 'changes_requested'
   comment?: string
+  decisionComment?: string
+  decidedById?: string
   decidedAt?: string
 }
 
@@ -149,6 +155,7 @@ export interface ContractSignatory extends Entity {
 
 export interface ContractComment extends Entity {
   contractId: string
+  parentId?: string
   authorId: string
   body: string
   mentions: string[]

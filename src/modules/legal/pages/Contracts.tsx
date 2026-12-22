@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { BellPlus, Download, Eye } from 'lucide-react'
+import { Download, Eye } from 'lucide-react'
 import {
+  Badge,
   Board,
   BoardToolbar,
   Button,
+  EmptyState,
   Field,
   Input,
   Modal,
@@ -14,8 +16,7 @@ import {
 } from '@/components/ui'
 import { USERS } from '@/core/auth/users'
 import { useCan, useCurrentUser } from '@/core/auth/authStore'
-import { useReminders } from '@/core/reminders/reminderStore'
-import { categoryById } from '@/core/reminders/categories'
+import { REMINDER_STATE_META, reminderState, useReminders } from '@/core/reminders/reminderStore'
 import { daysFromToday, formatMoney } from '@/core/utils'
 import {
   deleteContractDocument,
@@ -37,6 +38,14 @@ import { contractsToCsv } from '@/modules/legal/lib/csv'
 import { nextContractNumber } from '@/modules/legal/lib/numbering'
 import { autoStatus, canTransition, nextActions } from '@/modules/legal/lib/lifecycle'
 import { migrateContracts } from '@/modules/legal/lib/migration'
+import { regexMetadataExtractor, type MetadataSuggestions } from '@/modules/legal/lib/providers'
+import { visibleLegalContracts } from '@/modules/legal/lib/access'
+import {
+  getContractReminders,
+  removeContractObligations,
+  removeContractReminders,
+  syncContractReminders,
+} from '@/modules/legal/lib/reminders'
 
 const CONTRACT_TYPES: { value: Contract['contractType']; label: string }[] = [
   { value: 'customer', label: 'Customer' },
@@ -87,7 +96,7 @@ type GroupBy = (typeof GROUP_BY)[number]['value']
 export function Contracts() {
   const items = useContracts((s) => s.items)
   const update = useContracts((s) => s.update)
-  const reminders = useReminders((s) => s.items)
+  useReminders((s) => s.items)
   const requests = useContractRequests((s) => s.items)
   const counterparties = useCounterparties((s) => s.items)
   const currentUser = useCurrentUser()
@@ -112,11 +121,14 @@ export function Contracts() {
 
   useEffect(() => {
     const editId = searchParams.get('edit')
-    if (!editId) return
-    const contract = canEdit ? items.find((item) => item.id === editId) : undefined
+    const newContract = searchParams.get('new') === '1'
+    if (!editId && !newContract) return
+    const contract = editId && canEdit ? items.find((item) => item.id === editId) : undefined
     if (contract) setEditing(contract)
+    else if (newContract && canEdit) setEditing('new')
     setSearchParams((current) => {
       current.delete('edit')
+      current.delete('new')
       return current
     }, { replace: true })
   }, [canEdit, items, searchParams, setSearchParams])
@@ -135,49 +147,12 @@ export function Contracts() {
     }
   }, [])
 
-  const hasReminder = (contract: Contract) =>
-    reminders.some((r) => r.link === `/legal#${contract.id}`)
-
-  const addReminder = (contract: Contract) => {
-    if (!contract.renewalDate) return
-    useReminders.getState().add({
-      title: `Contract renewal: ${contract.title} (${contract.party})`,
-      category: 'contracts',
-      dueDate: contract.renewalDate,
-      intervals: categoryById('contracts').intervals,
-      ownerId: contract.ownerId,
-      escalateToId: 'u-ceo',
-      module: 'legal',
-      status: 'open',
-      priority: 'high',
-      link: `/legal#${contract.id}`,
-    })
-  }
-
-  const ownerRequestContractIds = useMemo(
-    () =>
-      new Set(
-        requests
-          .filter((request) => request.requesterId === currentUser.id && request.contractId)
-          .map((request) => request.contractId as string),
-      ),
-    [requests, currentUser.id],
+  const accessibleContracts = visibleLegalContracts(
+    items,
+    requests,
+    currentUser.id,
+    canEdit,
   )
-
-  const accessibleContracts = items.filter((contract) => {
-    const hasConfidentialAccess =
-      !contract.confidential ||
-      contract.ownerId === currentUser.id ||
-      canViewConfidential ||
-      currentUser.role === 'admin'
-    if (!hasConfidentialAccess) return false
-    return (
-      canEdit ||
-      currentUser.role === 'admin' ||
-      contract.ownerId === currentUser.id ||
-      ownerRequestContractIds.has(contract.id)
-    )
-  })
 
   const visibleContracts = accessibleContracts.filter((contract) => {
     switch (view) {
@@ -308,7 +283,21 @@ export function Contracts() {
           {documentError}
         </p>
       )}
-      <Board
+      {rows.length === 0 ? (
+        <EmptyState
+          title={accessibleContracts.length === 0 ? 'No contracts to show' : 'No matching contracts'}
+          description={
+            accessibleContracts.length === 0
+              ? 'Contracts you own or requested will appear here.'
+              : 'Try changing the search or contract view filters.'
+          }
+          action={
+            canEdit && items.length === 0 ? (
+              <Button onClick={() => setEditing('new')}>Add your first contract</Button>
+            ) : undefined
+          }
+        />
+      ) : <Board
         rows={rows}
         groups={groupOptions}
         groupOf={groupOptions ? groupOf : undefined}
@@ -427,6 +416,8 @@ export function Contracts() {
                     const to = event.target.value as ContractStatus
                     if (canTransition(status, to, currentUser.role)) {
                       update(contract.id, { status: to })
+                      const updated = useContracts.getState().items.find((item) => item.id === contract.id)
+                      if (updated) syncContractReminders(updated)
                     }
                   }}
                 />
@@ -488,26 +479,21 @@ export function Contracts() {
             key: 'reminder',
             header: 'Reminder',
             type: 'custom',
-            width: 130,
-            render: (c) =>
-              !c.renewalDate || c.status === 'terminated' || c.status === 'expired' ? null : hasReminder(c) ? (
-                <span className="text-xs text-tone-green">Reminder set</span>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<BellPlus size={14} />}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    addReminder(c)
-                  }}
-                >
-                  Remind
-                </Button>
-              ),
+            width: 140,
+            render: (contract) => {
+              const reminders = getContractReminders(contract.id)
+              if (reminders.length === 0) return <span className="text-xs text-ink-400">Not set</span>
+              const state = reminders
+                .map(reminderState)
+                .sort((a, b) => {
+                  const rank = { overdue: 0, due_today: 1, alerting: 2, upcoming: 3, done: 4 }
+                  return rank[a] - rank[b]
+                })[0]
+              return <Badge tone={REMINDER_STATE_META[state].tone}>{REMINDER_STATE_META[state].label}</Badge>
+            },
           },
         ]}
-      />
+      />}
       {editing && (
         <ContractForm
           editing={editing === 'new' ? undefined : editing}
@@ -581,11 +567,38 @@ function ContractForm({
   const [saving, setSaving] = useState(false)
   const [createCounterparty, setCreateCounterparty] = useState(false)
   const [tagsText, setTagsText] = useState((editing?.tags ?? []).join(', '))
+  const [pastedText, setPastedText] = useState('')
+  const [metadataSuggestions, setMetadataSuggestions] = useState<MetadataSuggestions | null>(null)
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setD((previous) => ({ ...previous, [key]: value }))
   const matchingCounterparty = counterparties.find(
     (counterparty) => counterparty.name.trim().toLowerCase() === d.party.trim().toLowerCase(),
   )
+  const extractMetadata = () => {
+    if (!pastedText.trim()) {
+      setError('Paste contract text before extracting metadata.')
+      return
+    }
+    const suggestions = regexMetadataExtractor.extract(pastedText)
+    if (!Object.values(suggestions).some((value) => value !== undefined)) {
+      setError('No supported dates, notice period, or governing law were found in the pasted text.')
+      setMetadataSuggestions(null)
+      return
+    }
+    setMetadataSuggestions(suggestions)
+    setError('')
+  }
+  const applyMetadataSuggestions = () => {
+    if (!metadataSuggestions) return
+    setD((current) => ({
+      ...current,
+      startDate: metadataSuggestions.startDate ?? current.startDate,
+      endDate: metadataSuggestions.endDate ?? current.endDate,
+      renewalDate: metadataSuggestions.renewalDate ?? current.renewalDate,
+      noticePeriodDays: metadataSuggestions.noticePeriodDays ?? current.noticePeriodDays,
+      governingLaw: metadataSuggestions.governingLaw ?? current.governingLaw,
+    }))
+  }
 
   const save = async () => {
     if (!canEdit) return
@@ -631,6 +644,7 @@ function ContractForm({
       contract = add({ ...draft, ...autoStatus(draft), contractNumber })
       onCreated(contract)
     }
+    syncContractReminders(contract)
 
     try {
       if (file) {
@@ -653,6 +667,8 @@ function ContractForm({
     try {
       await deleteContractDocument(editing.id)
       onDocumentRemoved(editing.id)
+      removeContractReminders(editing.id)
+      removeContractObligations(editing.id)
       remove(editing.id)
       onClose()
     } catch (cause) {
@@ -690,6 +706,50 @@ function ContractForm({
       }
     >
       <div className="grid grid-cols-2 gap-4">
+        <div className="col-span-2 rounded-lg border border-line bg-canvas p-4">
+          <p className="text-sm font-semibold text-ink-800">Paste contract text (optional)</p>
+          <p className="mt-1 text-xs text-ink-500">
+            Extract date, notice-period, and governing-law suggestions locally. Review before applying.
+          </p>
+          <Textarea
+            className="mt-3"
+            rows={4}
+            value={pastedText}
+            onChange={(event) => {
+              setPastedText(event.target.value)
+              setMetadataSuggestions(null)
+            }}
+            placeholder="Paste a contract excerpt to suggest metadata."
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button variant="secondary" disabled={!pastedText.trim()} onClick={extractMetadata}>
+              Extract metadata
+            </Button>
+            {metadataSuggestions && (
+              <Button variant="secondary" onClick={applyMetadataSuggestions}>
+                Apply suggestions
+              </Button>
+            )}
+          </div>
+          {metadataSuggestions && (
+            <dl className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+              {([
+                ['Start date', metadataSuggestions.startDate],
+                ['End date', metadataSuggestions.endDate],
+                ['Renewal date', metadataSuggestions.renewalDate],
+                ['Notice period', metadataSuggestions.noticePeriodDays === undefined ? undefined : `${metadataSuggestions.noticePeriodDays} days`],
+                ['Governing law', metadataSuggestions.governingLaw],
+              ] as const)
+                .filter(([, value]) => value !== undefined)
+                .map(([label, value]) => (
+                  <div key={label} className="flex gap-2">
+                    <dt className="font-medium text-ink-600">{label}:</dt>
+                    <dd className="text-ink-500">{value}</dd>
+                  </div>
+                ))}
+            </dl>
+          )}
+        </div>
         <Field label="Contract title" className="col-span-2">
           <Input
             autoFocus

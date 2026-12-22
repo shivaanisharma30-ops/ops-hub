@@ -1,6 +1,8 @@
 import { useContracts, type Contract } from '@/modules/legal/data'
 import { autoStatus, mapLegacyStatus } from '@/modules/legal/lib/lifecycle'
 import { nextContractNumber } from '@/modules/legal/lib/numbering'
+import { syncAllLegalReminders } from '@/modules/legal/lib/reminders'
+import { migrateLegacyApprovals } from '@/modules/legal/lib/approvalPolicies'
 
 let migrationRan = false
 
@@ -30,4 +32,7 @@ export function migrateContracts() {
       )
     }
   })
+
+  migrateLegacyApprovals()
+  syncAllLegalReminders()
 }

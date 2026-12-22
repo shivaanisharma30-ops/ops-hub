@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Board, BoardToolbar, Button, Field, Input, Modal, Select, Textarea, searchRows } from '@/components/ui'
+import { Board, BoardToolbar, Button, EmptyState, Field, Input, Modal, Select, Textarea, searchRows } from '@/components/ui'
 import { useCan, useCurrentUser } from '@/core/auth/authStore'
 import {
   useContracts,
@@ -7,6 +7,7 @@ import {
   useCounterparties,
   type Counterparty,
 } from '@/modules/legal/data'
+import { visibleLegalContracts } from '@/modules/legal/lib/access'
 
 const COUNTERPARTY_KINDS: { value: Counterparty['kind']; label: string }[] = [
   { value: 'client', label: 'Client' },
@@ -23,7 +24,6 @@ export function Counterparties() {
   const contracts = useContracts((state) => state.items)
   const requests = useContractRequests((state) => state.items)
   const canEdit = useCan('legal.edit')
-  const canViewConfidential = useCan('legal.edit') || useCan('legal.admin')
   const currentUser = useCurrentUser()
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<Counterparty | 'new' | null>(null)
@@ -43,22 +43,7 @@ export function Counterparties() {
         .join(' '),
   )
   const visibleContractIds = new Set(
-    contracts
-      .filter(
-        (contract) =>
-          (!contract.confidential ||
-            contract.ownerId === currentUser.id ||
-            canViewConfidential ||
-            currentUser.role === 'admin') &&
-          (canEdit ||
-            currentUser.role === 'admin' ||
-            contract.ownerId === currentUser.id ||
-            requests.some(
-              (request) =>
-                request.contractId === contract.id && request.requesterId === currentUser.id,
-            )),
-      )
-      .map((contract) => contract.id),
+    visibleLegalContracts(contracts, requests, currentUser.id, canEdit).map((contract) => contract.id),
   )
 
   return (
@@ -69,7 +54,13 @@ export function Counterparties() {
         onNew={canEdit ? () => setEditing('new') : undefined}
         newLabel="New counterparty"
       />
-      <Board
+      {rows.length === 0 ? (
+        <EmptyState
+          title={counterparties.length === 0 ? 'No counterparties yet' : 'No matching counterparties'}
+          description="Add and maintain the organisations and people linked to your contracts."
+          action={canEdit ? <Button onClick={() => setEditing('new')}>Add counterparty</Button> : undefined}
+        />
+      ) : <Board
         rows={rows}
         titleHeader="Counterparty"
         title={(counterparty) => (
@@ -112,7 +103,7 @@ export function Counterparties() {
               ).length,
           },
         ]}
-      />
+      />}
       {editing && (
         <CounterpartyForm
           editing={editing === 'new' ? undefined : editing}

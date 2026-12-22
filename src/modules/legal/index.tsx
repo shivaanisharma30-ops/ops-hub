@@ -6,15 +6,18 @@ import { ComingSoon } from '@/components/ui'
 import { Contracts } from '@/modules/legal/pages/Contracts'
 import { Counterparties } from '@/modules/legal/pages/Counterparties'
 import { ContractWorkspaceRoute } from '@/modules/legal/pages/ContractWorkspace'
+import Approvals from '@/modules/legal/pages/Approvals'
+import Renewals from '@/modules/legal/pages/Renewals'
 import Overview from '@/modules/legal/pages/Overview'
+import Requests from '@/modules/legal/pages/Requests'
+import Templates from '@/modules/legal/pages/Templates'
+import Reports from '@/modules/legal/pages/Reports'
 import { daysToExpiry, daysToNotice } from '@/modules/legal/lib/dates'
-import { useContracts } from '@/modules/legal/data'
+import { useContracts, useContractRequests } from '@/modules/legal/data'
 import { StatCard } from '@/components/ui'
 import { migrateContracts } from '@/modules/legal/lib/migration'
-
-function ContractComingSoon({ feature, purpose }: { feature: string; purpose: string }) {
-  return <ComingSoon feature={feature} purpose={purpose} owner="Muskan" />
-}
+import { useCan, useCurrentUser } from '@/core/auth/authStore'
+import { visibleLegalContracts } from '@/modules/legal/lib/access'
 
 export default defineModule({
   id: 'legal',
@@ -35,25 +38,25 @@ export default defineModule({
     {
       path: 'requests',
       label: 'Requests',
-      element: <ContractComingSoon feature="Contract requests" purpose="Request and track new contract work." />,
+      element: Requests,
       permission: 'legal.request',
     },
     {
       path: 'approvals',
       label: 'My approvals',
-      element: <ContractComingSoon feature="My approvals" purpose="Review contract approval steps assigned to you." />,
-      permission: 'legal.view',
+      element: Approvals,
+      permission: 'legal.approve',
     },
     {
       path: 'renewals',
       label: 'Renewals & deadlines',
-      element: <ContractComingSoon feature="Renewals & deadlines" purpose="Track expiry, notice and renewal dates." />,
+      element: Renewals,
       permission: 'legal.view',
     },
     {
       path: 'templates',
       label: 'Templates & clauses',
-      element: <ContractComingSoon feature="Templates & clauses" purpose="Manage approved contract templates and clauses." />,
+      element: Templates,
       permission: 'legal.admin',
     },
     {
@@ -65,7 +68,7 @@ export default defineModule({
     {
       path: 'reports',
       label: 'Reports',
-      element: <ContractComingSoon feature="Legal reports" purpose="Review contract metrics and export reports." />,
+      element: Reports,
       permission: 'legal.view',
     },
     {
@@ -85,17 +88,26 @@ export default defineModule({
   },
   HomeWidget: function LegalHomeWidget() {
     const contracts = useContracts((state) => state.items)
+    const requests = useContractRequests((state) => state.items)
+    const currentUser = useCurrentUser()
+    const canManage = useCan('legal.edit')
     useEffect(() => {
       migrateContracts()
     }, [])
     const eligibleContracts = contracts.filter(
       (contract) => !['archived', 'terminated', 'rejected'].includes(contract.status),
     )
-    const expiring = eligibleContracts.filter((contract) => {
+    const visibleContracts = visibleLegalContracts(
+      eligibleContracts,
+      requests,
+      currentUser.id,
+      canManage,
+    )
+    const expiring = visibleContracts.filter((contract) => {
       const days = daysToExpiry(contract)
       return days !== undefined && days >= 0 && days <= 30
     }).length
-    const notices = eligibleContracts.filter((contract) => {
+    const notices = visibleContracts.filter((contract) => {
       const days = daysToNotice(contract)
       return days !== undefined && days >= 0 && days <= 30
     }).length

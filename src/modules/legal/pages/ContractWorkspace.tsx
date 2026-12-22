@@ -1,40 +1,65 @@
 
 import { useEffect, useMemo, useState } from 'react'
+import { isValid, parseISO } from 'date-fns'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useShallow } from 'zustand/react/shallow'
 import {
   ArrowLeft,
+  ArrowDown,
+  ArrowUp,
+  Bell,
   CalendarDays,
   CheckCircle2,
   Clock3,
   Download,
   FileText,
   History,
-  MessageSquare,
   PenLine,
+  Plus,
   Send,
+  Trash2,
   XCircle,
 } from 'lucide-react'
 
 import { USERS } from '@/core/auth/users'
 import { roleHasPermission } from '@/core/auth/permissions'
 import { useCan, useCurrentUser } from '@/core/auth/authStore'
-import { formatMoney } from '@/core/utils'
-import { Badge, Button, Card, Field, Input, Modal, Select, Textarea } from '@/components/ui'
+import { daysFromToday, formatMoney, uid } from '@/core/utils'
+import { REMINDER_STATE_META, reminderState, useReminders } from '@/core/reminders/reminderStore'
+import { Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Textarea } from '@/components/ui'
 import { useActivity } from '@/core/activity/activityStore'
 import {
   useContracts,
   useContractRequests,
+  useContractApprovalPolicies,
+  useContractClauses,
+  useContractObligations,
+  useContractSignatories,
+  useLegalApprovals,
   useContractTemplates,
   useCounterparties,
   useContractVersions,
   type Contract,
+  type ContractObligation,
+  type ContractSignatory,
+  type LegalApproval,
 } from '@/modules/legal/data'
-import { APPROVAL_STATUSES, useContractApprovals } from '@/modules/legal/approvals'
 import { getContractDocument } from '@/modules/legal/contractDocuments'
 import { diffLines } from '@/modules/legal/lib/diff'
 import { autoStatus, canTransition, nextActions } from '@/modules/legal/lib/lifecycle'
 import { migrateContracts } from '@/modules/legal/lib/migration'
+import { isCurrentApprovalStep, matchPolicy } from '@/modules/legal/lib/approvalPolicies'
+import { canViewLegalContract, visibleLegalContracts } from '@/modules/legal/lib/access'
+import { createRenewalContract } from '@/modules/legal/lib/renewal'
+import { ContractComments } from '@/modules/legal/pages/ContractComments'
+import {
+  addCustomContractReminder,
+  getContractReminders,
+  removeObligationReminder,
+  syncApprovalReminder,
+  syncContractReminders,
+  syncObligationReminder,
+} from '@/modules/legal/lib/reminders'
 
 function formatDate(value?: string) {
   if (!value) return 'Not specified'
@@ -107,6 +132,12 @@ const APPROVAL_STATUS_TONES = {
   rejected: 'red',
   changes_requested: 'purple',
 } as const
+const APPROVAL_STATUS_LABELS: Record<LegalApproval['status'], string> = {
+  pending: 'Pending approval',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  changes_requested: 'Changes requested',
+}
 
 export function ContractWorkspace({
   contractId,
@@ -120,6 +151,8 @@ export function ContractWorkspace({
   const contracts = useContracts((state) => state.items)
   const contract = contracts.find((item) => item.id === contractId)
   const requests = useContractRequests((state) => state.items)
+  const approvalPolicies = useContractApprovalPolicies((state) => state.items)
+  const clauses = useContractClauses((state) => state.items)
   const templates = useContractTemplates((state) => state.items)
   const counterparties = useCounterparties((state) => state.items)
   const counterparty = contract
@@ -138,47 +171,41 @@ export function ContractWorkspace({
       .sort((a, b) => b.versionNo - a.versionNo),
   ))
 
-  const approvals = useContractApprovals(useShallow((state) =>
+  const approvals = useLegalApprovals(useShallow((state) =>
     state.items
       .filter((item) => item.contractId === contractId)
       .sort(
         (a, b) =>
           new Date(b.createdAt).getTime() -
-          new Date(a.createdAt).getTime(),
+            new Date(a.createdAt).getTime() ||
+          a.step - b.step,
       ),
   ))
 
   const currentUser = useCurrentUser()
   const canEdit = useCan('legal.edit')
-  const mayView =
-    !!contract &&
-    (!contract.confidential ||
-      contract.ownerId === currentUser.id ||
-      canEdit ||
-      currentUser.role === 'admin') &&
-    (canEdit ||
-      currentUser.role === 'admin' ||
-      contract.ownerId === currentUser.id ||
-      requests.some(
-        (request) => request.contractId === contract.id && request.requesterId === currentUser.id,
-      ))
+  const mayView = !!contract && canViewLegalContract(contract, currentUser.id, requests, canEdit)
   const canRequestApproval = useCan('legal.request')
 
-  const [approverId, setApproverId] = useState('')
   const [requestNote, setRequestNote] = useState('')
   const [decisionNote, setDecisionNote] = useState('')
   const [documentName, setDocumentName] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [bodyDraft, setBodyDraft] = useState('')
+  const [selectedClauseId, setSelectedClauseId] = useState('')
   const [versionSummary, setVersionSummary] = useState('')
   const [showVersionForm, setShowVersionForm] = useState(false)
   const [compareVersionId, setCompareVersionId] = useState('')
   const navigate = useNavigate()
 
+  const visibleContracts = useMemo(
+    () => visibleLegalContracts(contracts, requests, currentUser.id, canEdit),
+    [canEdit, contracts, currentUser.id, requests],
+  )
   const relatedContractIds = useMemo(
-    () => new Set([contractId, ...contracts.filter((item) => item.parentContractId === contractId).map((item) => item.id)]),
-    [contractId, contracts],
+    () => new Set([contractId, ...visibleContracts.filter((item) => item.parentContractId === contractId).map((item) => item.id)]),
+    [contractId, visibleContracts],
   )
   const activityEntries = useActivity(useShallow((state) =>
     state.entries
@@ -206,24 +233,15 @@ export function ContractWorkspace({
   }, [compareVersionId, contractVersions])
 
   const pendingApproval = approvals.find(
-    (approval) => approval.status === 'pending',
+    (approval) => approval.status === 'pending' && isCurrentApprovalStep(approval, approvals),
   )
-
-  const availableApprovers = useMemo(
-    () =>
-      USERS.filter(
-        (user) =>
-          user.id !== currentUser.id &&
-          roleHasPermission(user.role, 'legal.approve'),
-      ),
-    [currentUser.id],
-  )
-
-  useEffect(() => {
-    if (!availableApprovers.some((user) => user.id === approverId)) {
-      setApproverId(availableApprovers[0]?.id ?? '')
-    }
-  }, [approverId, availableApprovers])
+  const policyMatch = contract ? matchPolicy(contract, approvalPolicies) : undefined
+  const eligiblePolicyApprovers = policyMatch?.approverIds.filter(
+    (id) => {
+      const user = USERS.find((candidate) => candidate.id === id)
+      return !!user && user.id !== currentUser.id && roleHasPermission(user.role, 'legal.approve')
+    },
+  ) ?? []
 
   useEffect(() => {
     migrateContracts()
@@ -270,8 +288,7 @@ export function ContractWorkspace({
   }
 
   const requestApproval = () => {
-    const approvalStore = useContractApprovals.getState()
-    const selectedApprover = availableApprovers.find((user) => user.id === approverId)
+    const approvalStore = useLegalApprovals.getState()
     const latestPending = approvalStore.items.some(
       (approval) => approval.contractId === contractId && approval.status === 'pending',
     )
@@ -279,13 +296,16 @@ export function ContractWorkspace({
       !canRequestApproval ||
       !contract.title.trim() ||
       !contract.party.trim() ||
-      !selectedApprover ||
+      eligiblePolicyApprovers.length === 0 ||
       pendingApproval ||
       latestPending ||
-      contract.status === 'expired' ||
-      contract.status === 'terminated'
+      !['draft', 'legal_review'].includes(contract.status)
     ) {
-      setError('Choose an authorised approver. This contract may not be eligible for approval.')
+      setError(
+        eligiblePolicyApprovers.length === 0
+          ? 'No other authorised approver is assigned by the matching policy. Ask a Legal administrator to update the policy.'
+          : 'This contract is not eligible for a new approval request.',
+      )
       return
     }
 
@@ -293,17 +313,25 @@ export function ContractWorkspace({
     setError('')
 
     try {
-      approvalStore.add({
-        contractId,
-        approverId,
-        requestedById: currentUser.id,
-        status: 'pending',
-        comments: requestNote.trim() || undefined,
-      })
+      const workflowId = uid()
+      const createdApprovals = eligiblePolicyApprovers.map((approverId, index) =>
+        approvalStore.add({
+          contractId,
+          approverId,
+          step: index + 1,
+          workflowId,
+          requestedById: currentUser.id,
+          requestComment: requestNote.trim() || undefined,
+          status: 'pending',
+        }),
+      )
+      createdApprovals.forEach((approval) => syncApprovalReminder(approval))
 
       useContracts.getState().update(contractId, {
         status: 'pending_approval',
       })
+      const updatedContract = useContracts.getState().items.find((item) => item.id === contractId)
+      if (updatedContract) syncContractReminders(updatedContract)
 
       setRequestNote('')
     } catch {
@@ -315,14 +343,15 @@ export function ContractWorkspace({
 
   const decideApproval = (
     approvalId: string,
-    decision: 'approved' | 'rejected' | 'changes_requested',
+    decision: 'approved' | 'rejected',
   ) => {
-    const approval = useContractApprovals
-      .getState()
-      .items.find((item) => item.id === approvalId && item.contractId === contractId)
+    const approvalStore = useLegalApprovals.getState()
+    const allApprovals = approvalStore.items.filter((item) => item.contractId === contractId)
+    const approval = allApprovals.find((item) => item.id === approvalId)
     if (
       !approval ||
       approval.status !== 'pending' ||
+      !isCurrentApprovalStep(approval, allApprovals) ||
       approval.approverId !== currentUser.id ||
       !roleHasPermission(currentUser.role, 'legal.approve')
     ) {
@@ -334,16 +363,55 @@ export function ContractWorkspace({
     setError('')
 
     try {
-      useContractApprovals.getState().update(approvalId, {
+      const decidedAt = new Date().toISOString()
+      const decisionComment = decisionNote.trim() || undefined
+      approvalStore.update(approvalId, {
         status: decision,
         decidedById: currentUser.id,
-        decisionComments: decisionNote.trim() || undefined,
-        decidedAt: new Date().toISOString(),
+        decisionComment,
+        comment: decisionComment,
+        decidedAt,
       })
+      syncApprovalReminder({ ...approval, status: decision })
+
+      if (decision === 'rejected') {
+        useLegalApprovals.getState().items
+          .filter(
+            (item) =>
+              item.contractId === contractId &&
+              item.workflowId === approval.workflowId &&
+              item.step > approval.step &&
+              item.status === 'pending',
+          )
+          .forEach((item) => {
+            const rejection = {
+              status: 'rejected' as const,
+              decidedById: currentUser.id,
+              decisionComment: `Closed after step ${approval.step} was rejected.`,
+              comment: `Closed after step ${approval.step} was rejected.`,
+              decidedAt,
+            }
+            approvalStore.update(item.id, rejection)
+            syncApprovalReminder({ ...item, status: 'rejected' })
+          })
+      }
 
       useContracts.getState().update(contractId, {
-        status: decision === 'approved' ? 'approved' : decision === 'rejected' ? 'rejected' : 'draft',
+        status:
+          decision === 'rejected'
+            ? 'rejected'
+            : useLegalApprovals.getState().items
+                .filter(
+                  (item) =>
+                    item.contractId === contractId &&
+                    item.workflowId === approval.workflowId,
+                )
+                .every((item) => item.status === 'approved')
+              ? 'approved'
+              : 'pending_approval',
       })
+      const updatedContract = useContracts.getState().items.find((item) => item.id === contractId)
+      if (updatedContract) syncContractReminders(updatedContract)
 
       setDecisionNote('')
     } catch {
@@ -421,6 +489,15 @@ export function ContractWorkspace({
   const saveBody = () => {
     if (!canEdit || contract.status !== 'draft') return
     useContracts.getState().update(contractId, { body: bodyDraft })
+    const updatedContract = useContracts.getState().items.find((item) => item.id === contractId)
+    if (updatedContract) syncContractReminders(updatedContract)
+  }
+
+  const insertClause = () => {
+    const clause = clauses.find((item) => item.id === selectedClauseId)
+    if (!clause || !canEdit || contract.status !== 'draft') return
+    setBodyDraft((current) => [current.trimEnd(), clause.body].filter(Boolean).join('\n\n'))
+    setSelectedClauseId('')
   }
 
   const saveVersion = () => {
@@ -444,6 +521,8 @@ export function ContractWorkspace({
   const transitionContract = (to: Contract['status']) => {
     if (!canEdit || !canTransition(contract.status, to, currentUser.role)) return
     useContracts.getState().update(contractId, { status: to })
+    const updatedContract = useContracts.getState().items.find((item) => item.id === contractId)
+    if (updatedContract) syncContractReminders(updatedContract)
   }
 
   const workspaceActions = nextActions(contract, currentUser.role).filter(
@@ -462,14 +541,29 @@ export function ContractWorkspace({
     },
   )
 
-  const parentContract = contracts.find((item) => item.id === contract.parentContractId)
-  const childContracts = contracts.filter((item) => item.parentContractId === contractId)
+  const parentContract = visibleContracts.find((item) => item.id === contract.parentContractId)
+  const childContracts = visibleContracts.filter((item) => item.parentContractId === contractId)
   const compareVersion = contractVersions.find((version) => version.id === compareVersionId)
   const latestVersion = contractVersions[0]
   const versionDiff =
     compareVersion && latestVersion
       ? diffLines(compareVersion.body ?? '', latestVersion.body ?? '')
       : []
+
+  const handleWorkspaceAction = (status: Contract['status']) => {
+    if (status !== 'renewed') {
+      transitionContract(status)
+      return
+    }
+    if (!canEdit) return
+    setError('')
+    try {
+      const renewal = createRenewalContract(contract)
+      navigate(`/legal/contracts/${encodeURIComponent(renewal.id)}`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to create the linked renewal.')
+    }
+  }
 
   return (
     <div className="min-h-full bg-canvas" aria-label={`Contract workspace: ${contract.title}`}>
@@ -608,13 +702,8 @@ export function ContractWorkspace({
                   <Button
                     key={action.status}
                     variant="secondary"
-                    disabled={!canEdit || action.status === 'renewed'}
-                    title={
-                      action.status === 'renewed'
-                        ? 'Linked renewal creation is planned for Phase 6.'
-                        : undefined
-                    }
-                    onClick={() => transitionContract(action.status)}
+                    disabled={!canEdit}
+                    onClick={() => handleWorkspaceAction(action.status)}
                   >
                     {action.label}
                   </Button>
@@ -680,11 +769,46 @@ export function ContractWorkspace({
             </Card>
           </div>
 
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <ContractRemindersPanel
+              contract={contract}
+              canManage={canEdit || contract.ownerId === currentUser.id}
+            />
+            <ContractObligationsPanel
+              contractId={contractId}
+              ownerId={contract.ownerId}
+              canEdit={canEdit}
+            />
+          </div>
+
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <div className="space-y-6 lg:col-span-2">
               <Card title="Contract body">
                 {canEdit && contract.status === 'draft' ? (
                   <>
+                    {clauses.length > 0 && (
+                      <div className="mb-3 flex items-end gap-2">
+                        <Field label="Insert clause" className="min-w-0 flex-1">
+                          <Select
+                            value={selectedClauseId}
+                            placeholder="Choose a clause"
+                            options={clauses.map((clause) => ({
+                              value: clause.id,
+                              label: `${clause.title} · ${clause.category}`,
+                            }))}
+                            onChange={(event) => setSelectedClauseId(event.target.value)}
+                          />
+                        </Field>
+                        <Button
+                          variant="secondary"
+                          icon={<Plus size={15} />}
+                          disabled={!selectedClauseId}
+                          onClick={insertClause}
+                        >
+                          Insert clause
+                        </Button>
+                      </div>
+                    )}
                     <Textarea
                       rows={12}
                       value={bodyDraft}
@@ -727,7 +851,7 @@ export function ContractWorkspace({
                   </div>
                 )}
                 {contractVersions.length === 0 ? (
-                  <p className="text-sm text-ink-500">No saved versions yet.</p>
+                  <EmptyState title="No saved versions" description="Saved contract versions will appear here." />
                 ) : (
                   <div className="space-y-3">
                     {contractVersions.map((version) => (
@@ -815,13 +939,13 @@ export function ContractWorkspace({
                     ))}
                   </div>
                 ) : !parentContract ? (
-                  <p className="text-sm text-ink-500">No linked contracts.</p>
+                  <EmptyState title="No linked contracts" description="Parent agreements and related contracts will appear here." />
                 ) : null}
               </Card>
 
               <Card title="Activity">
                 {activityEntries.length === 0 ? (
-                  <p className="text-sm text-ink-500">No activity recorded yet.</p>
+                  <EmptyState title="No activity yet" description="Changes to this contract will appear here." />
                 ) : (
                   <div className="space-y-3">
                     {activityEntries.slice(0, 20).map((entry) => (
@@ -850,59 +974,49 @@ export function ContractWorkspace({
             {pendingApproval && (
               <p className="mt-4 flex items-center gap-2 text-sm text-ink-700">
                 <Clock3 size={16} />
-                Pending approval from {displayName(pendingApproval.approverId)}.
+                Step {pendingApproval.step} is awaiting {displayName(pendingApproval.approverId)}.
               </p>
             )}
 
             {!pendingApproval && canRequestApproval && (
               <div className="mt-4 rounded-lg border border-line bg-canvas p-4">
-                <p className="text-sm font-medium text-ink-700">Request an internal approval</p>
+                <p className="text-sm font-medium text-ink-700">Request policy-based approval</p>
                 <p className="mt-1 text-xs text-ink-500">
-                  Assign an authorised Legal approver to review this contract.
+                  The matching policy determines the authorised reviewers and approval order.
                 </p>
-
-                {availableApprovers.length > 0 ? (
-                  <>
-                    <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <Field label="Approver">
-                        <Select
-                          value={approverId}
-                          options={availableApprovers.map((user) => ({
-                            value: user.id,
-                            label: user.name,
-                          }))}
-                          onChange={(event) => setApproverId(event.target.value)}
-                        />
-                      </Field>
-                      <div className="self-end">
-                        <Button
-                          icon={<Send size={15} />}
-                          disabled={
-                            !approverId ||
-                            saving ||
-                            contract.status === 'expired' ||
-                            contract.status === 'terminated'
-                          }
-                          onClick={requestApproval}
-                        >
-                          {saving ? 'Submitting…' : 'Request approval'}
-                        </Button>
-                      </div>
-                    </div>
-                    <Field label="Comments for approver" className="mt-3">
-                      <Textarea
-                        value={requestNote}
-                        onChange={(event) => setRequestNote(event.target.value)}
-                        placeholder="Add instructions or context for the reviewer (optional)"
-                        rows={3}
-                      />
-                    </Field>
-                  </>
+                {policyMatch?.usedFallback ? (
+                  <p className="mt-3 text-xs text-ink-500">
+                    No policy matched. Default Legal review will be assigned to Muskan.
+                  </p>
                 ) : (
-                  <p className="mt-3 text-sm text-ink-500">
-                    No other authorised approvers are available.
+                  <p className="mt-3 text-xs text-ink-500">
+                    Matching policies: {policyMatch?.policies.map((policy) => policy.name).join(', ') || 'Default Legal review'}
                   </p>
                 )}
+                <p className="mt-2 text-xs text-ink-600">
+                  Approval order: {eligiblePolicyApprovers.map(displayName).join(' → ') || 'No eligible approver other than you'}
+                </p>
+                <Field label="Comments for approvers" className="mt-3">
+                  <Textarea
+                    value={requestNote}
+                    onChange={(event) => setRequestNote(event.target.value)}
+                    placeholder="Add instructions or context for reviewers (optional)"
+                    rows={3}
+                  />
+                </Field>
+                <div className="mt-3 flex justify-end">
+                  <Button
+                    icon={<Send size={15} />}
+                    disabled={
+                      eligiblePolicyApprovers.length === 0 ||
+                      saving ||
+                      !['draft', 'legal_review'].includes(contract.status)
+                    }
+                    onClick={requestApproval}
+                  >
+                    {saving ? 'Submitting…' : 'Request approval'}
+                  </Button>
+                </div>
               </div>
             )}
 
@@ -912,19 +1026,20 @@ export function ContractWorkspace({
               </p>
             )}
 
-            {(contract.status === 'expired' || contract.status === 'terminated') && !pendingApproval && (
+            {!['draft', 'legal_review'].includes(contract.status) && !pendingApproval && canRequestApproval && (
               <p className="mt-4 text-sm text-ink-500">
-                Expired or terminated contracts cannot be submitted for approval.
+                Approval requests are available while a contract is in Draft or Legal review.
               </p>
             )}
 
             {approvals.length === 0 ? (
-              <p className="mt-5 text-sm text-ink-500">No approval requests have been created yet.</p>
+              <EmptyState title="No approval requests" description="Approval history will appear here." />
             ) : (
               <div className="mt-5 space-y-4">
                 {approvals.map((approval) => {
                   const canDecide =
                     approval.status === 'pending' &&
+                    isCurrentApprovalStep(approval, approvals) &&
                     approval.approverId === currentUser.id &&
                     roleHasPermission(currentUser.role, 'legal.approve')
 
@@ -933,30 +1048,31 @@ export function ContractWorkspace({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <p className="text-sm font-semibold text-ink-700">
-                            Approver: {displayName(approval.approverId)}
+                            Step {approval.step} approver: {displayName(approval.approverId)}
                           </p>
                           <p className="mt-1 text-xs text-ink-500">
-                            Requested by {displayName(approval.requestedById)}
+                            Requested by {displayName(approval.requestedById ?? '')}
                           </p>
                         </div>
                         <Badge tone={APPROVAL_STATUS_TONES[approval.status]}>
-                          {APPROVAL_STATUSES[approval.status]}
+                          {APPROVAL_STATUS_LABELS[approval.status]}
                         </Badge>
                       </div>
 
-                      {approval.comments && (
+                      {(approval.requestComment || approval.legacyApprovalId && approval.comment) && (
                         <p className="mt-3 text-sm text-ink-700">
-                          <span className="font-medium">Request comments:</span> {approval.comments}
+                          <span className="font-medium">Request comments:</span>{' '}
+                          {approval.requestComment ?? approval.comment}
                         </p>
                       )}
 
                       <p className="mt-2 text-xs text-ink-400">
                         Requested: {formatDate(approval.createdAt)}
                       </p>
-                      {approval.decisionComments && (
+                      {(approval.decisionComment || (approval.status !== 'pending' && approval.comment)) && (
                         <p className="mt-2 text-sm text-ink-700">
                           <span className="font-medium">Decision comments:</span>{' '}
-                          {approval.decisionComments}
+                          {approval.decisionComment ?? approval.comment}
                         </p>
                       )}
                       {approval.decidedAt && (
@@ -984,14 +1100,6 @@ export function ContractWorkspace({
                               Approve
                             </Button>
                             <Button
-                              variant="secondary"
-                              disabled={saving}
-                              icon={<MessageSquare size={15} />}
-                              onClick={() => decideApproval(approval.id, 'changes_requested')}
-                            >
-                              Request changes
-                            </Button>
-                            <Button
                               variant="danger"
                               disabled={saving}
                               icon={<XCircle size={15} />}
@@ -1006,7 +1114,9 @@ export function ContractWorkspace({
                       {approval.status === 'pending' && !canDecide && (
                         <p className="mt-3 flex items-center gap-2 text-xs text-tone-orange">
                           <Clock3 size={14} />
-                          Waiting for {displayName(approval.approverId)} to review.
+                          {isCurrentApprovalStep(approval, approvals)
+                            ? `Waiting for ${displayName(approval.approverId)} to review.`
+                            : 'Waiting for an earlier approval step.'}
                         </p>
                       )}
                     </div>
@@ -1015,6 +1125,10 @@ export function ContractWorkspace({
               </div>
             )}
           </Card>
+
+          <ContractComments contractId={contractId} />
+
+          <SignatoriesPanel contractId={contractId} canEdit={canEdit} />
 
         </main>
       </div>
@@ -1045,6 +1159,570 @@ export function ContractWorkspace({
         </Modal>
       )}
     </div>
+  )
+}
+
+function SignatoriesPanel({
+  contractId,
+  canEdit,
+}: {
+  contractId: string
+  canEdit: boolean
+}) {
+  const signatories = useContractSignatories(useShallow((state) =>
+    state.items
+      .filter((item) => item.contractId === contractId)
+      .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt)),
+  ))
+  const [editing, setEditing] = useState<ContractSignatory | 'new' | null>(null)
+
+  const reorder = (index: number, offset: -1 | 1) => {
+    const nextIndex = index + offset
+    if (nextIndex < 0 || nextIndex >= signatories.length) return
+    const next = [...signatories]
+    ;[next[index], next[nextIndex]] = [next[nextIndex], next[index]]
+    const store = useContractSignatories.getState()
+    next.forEach((signatory, order) => store.update(signatory.id, { order: order + 1 }))
+  }
+
+  return (
+    <>
+      <Card
+        title="Signatories"
+        action={
+          canEdit ? (
+            <Button size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setEditing('new')}>
+              Add signatory
+            </Button>
+          ) : undefined
+        }
+      >
+        {signatories.length === 0 ? (
+          <EmptyState title="No signatories yet" description="Add the people who need to sign this contract." />
+        ) : (
+          <div className="space-y-3">
+            {signatories.map((signatory, index) => (
+              <div key={signatory.id} className="flex flex-col justify-between gap-3 rounded-lg border border-line p-3 sm:flex-row sm:items-center">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink-800">
+                    {index + 1}. {signatory.name}
+                    {signatory.internal && <span className="ml-2 text-xs font-normal text-ink-500">Internal</span>}
+                  </p>
+                  <p className="mt-1 text-xs text-ink-500">{signatory.email}</p>
+                  {signatory.signedDate && (
+                    <p className="mt-1 text-xs text-ink-500">Signed {formatDate(signatory.signedDate)}</p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Badge
+                    tone={
+                      signatory.status === 'signed'
+                        ? 'green'
+                        : signatory.status === 'declined'
+                          ? 'red'
+                          : signatory.status === 'pending'
+                            ? 'gray'
+                            : 'blue'
+                    }
+                  >
+                    {signatory.status}
+                  </Badge>
+                  {canEdit && (
+                    <>
+                      <Button size="sm" variant="ghost" aria-label={`Move ${signatory.name} earlier`} disabled={index === 0} onClick={() => reorder(index, -1)}>
+                        <ArrowUp size={14} />
+                      </Button>
+                      <Button size="sm" variant="ghost" aria-label={`Move ${signatory.name} later`} disabled={index === signatories.length - 1} onClick={() => reorder(index, 1)}>
+                        <ArrowDown size={14} />
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => setEditing(signatory)}>Edit</Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Remove ${signatory.name}`}
+                        onClick={() => useContractSignatories.getState().remove(signatory.id)}
+                      >
+                        <Trash2 size={14} />
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="mt-4 border-t border-line pt-3 text-xs text-ink-500">
+          Signatory statuses are maintained manually. Automatic e-signature integration is planned for a later phase.
+        </p>
+      </Card>
+      {editing !== null && (
+        <SignatoryModal
+          key={editing === 'new' ? 'new-signatory' : editing.id}
+          contractId={contractId}
+          signatory={editing === 'new' ? undefined : editing}
+          defaultOrder={signatories.length + 1}
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </>
+  )
+}
+
+function SignatoryModal({
+  contractId,
+  signatory,
+  defaultOrder,
+  onClose,
+}: {
+  contractId: string
+  signatory?: ContractSignatory
+  defaultOrder: number
+  onClose: () => void
+}) {
+  const [name, setName] = useState(signatory?.name ?? '')
+  const [email, setEmail] = useState(signatory?.email ?? '')
+  const [internal, setInternal] = useState(signatory?.internal ?? false)
+  const [order, setOrder] = useState((signatory?.order ?? defaultOrder).toString())
+  const [status, setStatus] = useState<ContractSignatory['status']>(signatory?.status ?? 'pending')
+  const [signedDate, setSignedDate] = useState(signatory?.signedDate ?? '')
+  const [error, setError] = useState('')
+
+  const save = () => {
+    const orderNumber = Number(order)
+    if (!name.trim() || !email.trim().includes('@') || !Number.isInteger(orderNumber) || orderNumber < 1) {
+      setError('Enter the signatory name, a valid email address, and an order number of 1 or higher.')
+      return
+    }
+    if (signedDate && !/^\d{4}-\d{2}-\d{2}$/.test(signedDate)) {
+      setError('Enter a valid signed date.')
+      return
+    }
+    const draft = {
+      contractId,
+      name: name.trim(),
+      email: email.trim(),
+      internal,
+      order: orderNumber,
+      status,
+      signedDate: signedDate || undefined,
+    }
+    const store = useContractSignatories.getState()
+    if (signatory) store.update(signatory.id, draft)
+    else store.add(draft)
+    onClose()
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={signatory ? 'Edit signatory' : 'Add signatory'}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button onClick={save}>Save signatory</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Name">
+          <Input value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label="Email">
+          <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+        </Field>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Internal signatory">
+            <Select
+              value={internal ? 'yes' : 'no'}
+              options={[{ value: 'yes', label: 'Internal' }, { value: 'no', label: 'External' }]}
+              onChange={(event) => setInternal(event.target.value === 'yes')}
+            />
+          </Field>
+          <Field label="Order">
+            <Input type="number" min="1" step="1" value={order} onChange={(event) => setOrder(event.target.value)} />
+          </Field>
+          <Field label="Status">
+            <Select
+              value={status}
+              options={(['pending', 'sent', 'viewed', 'signed', 'declined'] as const).map((value) => ({
+                value,
+                label: value.replace(/^\w/, (letter) => letter.toUpperCase()),
+              }))}
+              onChange={(event) => setStatus(event.target.value as ContractSignatory['status'])}
+            />
+          </Field>
+          <Field label="Signed date">
+            <Input type="date" value={signedDate} onChange={(event) => setSignedDate(event.target.value)} />
+          </Field>
+        </div>
+        {error && <p role="alert" className="text-sm text-tone-red">{error}</p>}
+      </div>
+    </Modal>
+  )
+}
+
+function ContractRemindersPanel({
+  contract,
+  canManage,
+}: {
+  contract: Contract
+  canManage: boolean
+}) {
+  const reminderItems = useReminders((state) => state.items)
+  const reminders = useMemo(
+    () => getContractReminders(contract.id),
+    [contract.id, reminderItems],
+  )
+  const [showCustomReminder, setShowCustomReminder] = useState(false)
+  const terminal = ['terminated', 'archived', 'expired', 'renewed'].includes(contract.status)
+
+  return (
+    <>
+      <Card
+        title={
+          <span className="flex items-center gap-2">
+            <Bell size={17} />
+            Reminders
+          </span>
+        }
+        action={
+          canManage ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Plus size={14} />}
+              onClick={() => setShowCustomReminder(true)}
+            >
+              Add custom reminder
+            </Button>
+          ) : undefined
+        }
+      >
+        {reminders.length === 0 ? (
+          <EmptyState title="No reminders yet" description="Contract deadlines and custom reminders will appear here." />
+        ) : (
+          <div className="space-y-3">
+            {reminders.map((reminder) => {
+              const state = reminderState(reminder)
+              return (
+                <div
+                  key={reminder.id}
+                  className="flex flex-col justify-between gap-2 rounded-lg border border-line p-3 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-ink-800">{reminder.title}</p>
+                    <p className="mt-1 text-xs text-ink-500">
+                      Due {formatDate(reminder.dueDate)} · Owner: {displayName(reminder.ownerId)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge tone={REMINDER_STATE_META[state].tone}>
+                      {REMINDER_STATE_META[state].label}
+                    </Badge>
+                    {canManage && !terminal && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          useReminders.getState().update(reminder.id, {
+                            status: reminder.status === 'done' ? 'open' : 'done',
+                          })
+                        }
+                      >
+                        {reminder.status === 'done' ? 'Reopen' : 'Mark done'}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </Card>
+      {showCustomReminder && (
+        <CustomReminderModal
+          contract={contract}
+          onClose={() => setShowCustomReminder(false)}
+          onCreated={() => setShowCustomReminder(false)}
+        />
+      )}
+    </>
+  )
+}
+
+function CustomReminderModal({
+  contract,
+  onClose,
+  onCreated,
+}: {
+  contract: Contract
+  onClose: () => void
+  onCreated: () => void
+}) {
+  const [dueDate, setDueDate] = useState(daysFromToday(30))
+  const [intervals, setIntervals] = useState('30, 14, 7, 2')
+  const [ownerId, setOwnerId] = useState(contract.ownerId)
+  const [notes, setNotes] = useState('')
+  const [error, setError] = useState('')
+
+  const save = () => {
+    const values = intervals.split(',').map((value) => value.trim())
+    if (values.length === 0 || values.some((value) => !/^\d+$/.test(value))) {
+      setError('Enter alert intervals as comma-separated whole days, such as 30, 7, 1.')
+      return
+    }
+
+    try {
+      addCustomContractReminder(contract, {
+        dueDate,
+        intervals: values.map(Number),
+        ownerId,
+        notes,
+      })
+      onCreated()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to add this reminder.')
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Add custom reminder"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button onClick={save}>Add reminder</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Due date">
+          <Input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
+        </Field>
+        <Field label="Alert intervals (days before due date)" hint="Enter one or more comma-separated whole days.">
+          <Input value={intervals} onChange={(event) => setIntervals(event.target.value)} />
+        </Field>
+        <Field label="Owner">
+          <Select
+            value={ownerId}
+            options={USERS.map((user) => ({ value: user.id, label: user.name }))}
+            onChange={(event) => setOwnerId(event.target.value)}
+          />
+        </Field>
+        <Field label="Note">
+          <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} />
+        </Field>
+        {error && <p role="alert" className="text-sm text-tone-red">{error}</p>}
+      </div>
+    </Modal>
+  )
+}
+
+function ContractObligationsPanel({
+  contractId,
+  ownerId,
+  canEdit,
+}: {
+  contractId: string
+  ownerId: string
+  canEdit: boolean
+}) {
+  const obligations = useContractObligations(useShallow((state) =>
+    state.items
+      .filter((item) => item.contractId === contractId)
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+  ))
+  const [editing, setEditing] = useState<ContractObligation | 'new' | null>(null)
+
+  return (
+    <>
+      <Card
+        title="Obligations"
+        action={
+          canEdit ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Plus size={14} />}
+              onClick={() => setEditing('new')}
+            >
+              Add obligation
+            </Button>
+          ) : undefined
+        }
+      >
+        {obligations.length === 0 ? (
+          <EmptyState title="No obligations yet" description="Record post-signature commitments and due dates here." />
+        ) : (
+          <div className="space-y-3">
+            {obligations.map((obligation) => (
+              <div key={obligation.id} className="flex items-start justify-between gap-3 rounded-lg border border-line p-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink-800">{obligation.description}</p>
+                  <p className="mt-1 text-xs text-ink-500">
+                    Due {formatDate(obligation.dueDate)} · {displayName(obligation.ownerId)} ·{' '}
+                    {obligation.recurrence === 'none' ? 'One-time' : obligation.recurrence}
+                  </p>
+                  <Badge tone={obligation.status === 'done' ? 'green' : 'blue'}>
+                    {obligation.status === 'done' ? 'Done' : 'Open'}
+                  </Badge>
+                </div>
+                {canEdit && (
+                  <div className="flex shrink-0 gap-1">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        const status: ContractObligation['status'] =
+                          obligation.status === 'done' ? 'open' : 'done'
+                        const updated = { ...obligation, status }
+                        useContractObligations.getState().update(obligation.id, { status })
+                        syncObligationReminder(updated, status === 'open')
+                      }}
+                    >
+                      {obligation.status === 'done' ? 'Reopen' : 'Complete'}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditing(obligation)}>
+                      Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Delete obligation ${obligation.description}`}
+                      onClick={() => {
+                        removeObligationReminder(obligation)
+                        useContractObligations.getState().remove(obligation.id)
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      {editing !== null && (
+        <ObligationModal
+          key={editing === 'new' ? 'new-obligation' : editing.id}
+          contractId={contractId}
+          ownerId={ownerId}
+          obligation={editing === 'new' ? undefined : editing}
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </>
+  )
+}
+
+function ObligationModal({
+  contractId,
+  ownerId,
+  obligation,
+  onClose,
+}: {
+  contractId: string
+  ownerId: string
+  obligation?: ContractObligation
+  onClose: () => void
+}) {
+  const [description, setDescription] = useState(obligation?.description ?? '')
+  const [assignedOwner, setAssignedOwner] = useState(obligation?.ownerId ?? ownerId)
+  const [dueDate, setDueDate] = useState(obligation?.dueDate ?? daysFromToday(30))
+  const [recurrence, setRecurrence] = useState<ContractObligation['recurrence']>(
+    obligation?.recurrence ?? 'none',
+  )
+  const [status, setStatus] = useState<ContractObligation['status']>(obligation?.status ?? 'open')
+  const [error, setError] = useState('')
+
+  const save = () => {
+    if (
+      !description.trim() ||
+      !assignedOwner ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) ||
+      !isValid(parseISO(dueDate))
+    ) {
+      setError('Enter a description, valid due date, and owner.')
+      return
+    }
+
+    const draft = {
+      contractId,
+      description: description.trim(),
+      ownerId: assignedOwner,
+      dueDate,
+      recurrence,
+      status,
+    }
+    const store = useContractObligations.getState()
+    let saved: ContractObligation
+    if (obligation) {
+      store.update(obligation.id, draft)
+      saved = { ...obligation, ...draft }
+    } else {
+      saved = store.add(draft)
+    }
+    syncObligationReminder(
+      saved,
+      obligation?.status === 'done' && saved.status === 'open',
+    )
+    onClose()
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={obligation ? 'Edit obligation' : 'Add obligation'}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button onClick={save}>Save obligation</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Description">
+          <Input value={description} onChange={(event) => setDescription(event.target.value)} />
+        </Field>
+        <Field label="Owner">
+          <Select
+            value={assignedOwner}
+            options={USERS.map((user) => ({ value: user.id, label: user.name }))}
+            onChange={(event) => setAssignedOwner(event.target.value)}
+          />
+        </Field>
+        <Field label="Due date">
+          <Input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
+        </Field>
+        <Field label="Recurrence">
+          <Select
+            value={recurrence}
+            options={[
+              { value: 'none', label: 'One-time' },
+              { value: 'monthly', label: 'Monthly' },
+              { value: 'quarterly', label: 'Quarterly' },
+              { value: 'yearly', label: 'Yearly' },
+            ]}
+            onChange={(event) => setRecurrence(event.target.value as ContractObligation['recurrence'])}
+          />
+        </Field>
+        {obligation && (
+          <Field label="Status">
+            <Select
+              value={status}
+              options={[{ value: 'open', label: 'Open' }, { value: 'done', label: 'Done' }]}
+              onChange={(event) => setStatus(event.target.value as ContractObligation['status'])}
+            />
+          </Field>
+        )}
+        {error && <p role="alert" className="text-sm text-tone-red">{error}</p>}
+      </div>
+    </Modal>
   )
 }
 
