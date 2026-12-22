@@ -98,7 +98,7 @@ export function ModuleLayout({ module: m }: { module: ModuleDef }) {
           )
         )}
       </PageHeader>
-      <div className="px-8 py-6">
+      <div className="mx-auto w-full max-w-[1600px] px-4 py-5 md:px-8 md:py-6">
         <ModuleErrorBoundary moduleName={m.name} owner={m.owner}>
           <Routes>
             {m.pages.map((p) => (
