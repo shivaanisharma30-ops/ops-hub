@@ -12,6 +12,7 @@ import Overview from '@/modules/legal/pages/Overview'
 import Requests from '@/modules/legal/pages/Requests'
 import Templates from '@/modules/legal/pages/Templates'
 import Reports from '@/modules/legal/pages/Reports'
+import MySignatures from '@/modules/legal/pages/MySignatures'
 import { daysToExpiry, daysToNotice } from '@/modules/legal/lib/dates'
 import { useContracts, useContractRequests } from '@/modules/legal/data'
 import { StatCard } from '@/components/ui'
@@ -46,6 +47,12 @@ export default defineModule({
       label: 'My approvals',
       element: Approvals,
       permission: 'legal.approve',
+    },
+    {
+      path: 'signatures',
+      label: 'My signatures',
+      element: MySignatures,
+      permission: 'legal.request',
     },
     {
       path: 'renewals',
