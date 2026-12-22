@@ -1,10 +1,20 @@
-import { uid } from '@/core/utils'
 import { useContracts, type Contract, type ContractSignatory } from '@/modules/legal/data'
+import { invokeSignatureFunction, getSignatureSupabase } from '@/modules/legal/lib/supabaseSignatureClient'
 
 export interface SignatureProvider {
-  send(contract: Contract, signatories: ContractSignatory[]): Promise<{ envelopeId: string }>
-  status(envelopeId: string): Promise<ContractSignatory['status']>
-  void(envelopeId: string): Promise<void>
+  createRequest(
+    contract: Contract,
+    originalDocumentPath: string,
+    signatories: ContractSignatory[],
+    accessToken: string,
+  ): Promise<{ requestId: string; providerEnvelopeId: string; senderViewUrl: string }>
+  createSigningLink(requestId: string, accessToken: string): Promise<{ url: string; expiresAt: string }>
+  createSenderView(requestId: string, accessToken: string): Promise<{ url: string }>
+  status(requestId: string, accessToken: string): Promise<{
+    status: 'draft' | 'sent' | 'viewed' | 'signed' | 'declined' | 'voided' | 'completed'
+    signers: Array<{ employeeId: string; status: ContractSignatory['status']; providerStatus?: string }>
+  }>
+  voidRequest(requestId: string, accessToken: string): Promise<void>
 }
 
 export interface DocumentStore {
@@ -24,28 +34,93 @@ export interface MetadataExtractor {
   extract(text: string): MetadataSuggestions
 }
 
-// Typed or drawn signatures are simple electronic signatures; check legal sufficiency per jurisdiction.
-
-const manualEnvelopes = new Map<string, ContractSignatory['status']>()
-
-export const manualSignatureProvider: SignatureProvider = {
-  async send(_contract, _signatories) {
-    const envelopeId = `manual-${uid()}`
-    manualEnvelopes.set(envelopeId, 'pending')
-    return { envelopeId }
-  },
-  async status(envelopeId) {
-    const status = manualEnvelopes.get(envelopeId)
-    if (!status) throw new Error('Manual signature envelope was not found.')
-    return status
-  },
-  async void(envelopeId) {
-    if (!manualEnvelopes.has(envelopeId)) {
-      throw new Error('Manual signature envelope was not found.')
+export const supabaseSignatureProvider: SignatureProvider = {
+  async createRequest(contract, originalDocumentPath, signatories, accessToken) {
+    const result = await invokeSignatureFunction(
+      'create-signature-request',
+      {
+        contractId: contract.id,
+        contractOwnerEmployeeId: contract.ownerId,
+        originalDocumentPath,
+        signatories: signatories.map((signatory) => ({
+          employeeId: signatory.employeeId ?? signatory.userId,
+          order: signatory.order,
+        })),
+      },
+      accessToken,
+    )
+    if (
+      !result ||
+      typeof result.requestId !== 'string' ||
+      typeof result.providerEnvelopeId !== 'string' ||
+      typeof result.senderViewUrl !== 'string'
+    ) {
+      throw new Error('Signature service returned an invalid request response.')
     }
-    manualEnvelopes.set(envelopeId, 'declined')
+    return result as { requestId: string; providerEnvelopeId: string; senderViewUrl: string }
+  },
+  async createSigningLink(requestId, accessToken) {
+    const result = await invokeSignatureFunction(
+      'get-signing-link',
+      { requestId },
+      accessToken,
+    )
+    if (
+      !result ||
+      typeof result.url !== 'string' ||
+      typeof result.expiresAt !== 'string'
+    ) {
+      throw new Error('Signature service returned an invalid signing link.')
+    }
+    return result as { url: string; expiresAt: string }
+  },
+  async createSenderView(requestId, accessToken) {
+    const result = await invokeSignatureFunction(
+      'get-sender-view',
+      { requestId },
+      accessToken,
+    )
+    if (!result || typeof result.url !== 'string') {
+      throw new Error('Signature service returned an invalid sender view.')
+    }
+    return { url: result.url }
+  },
+  async status(requestId) {
+    const { data: request, error: requestError } = await getSignatureSupabase()
+      .from('legal_signature_requests')
+      .select('status')
+      .eq('id', requestId)
+      .maybeSingle()
+    if (requestError) throw requestError
+    if (!request) throw new Error('Signature request was not found.')
+    const { data: signers, error: signerError } = await getSignatureSupabase()
+      .from('legal_signature_signers')
+      .select('employee_id, status, provider_status')
+      .eq('request_id', requestId)
+    if (signerError) throw signerError
+    const status = request.status
+    if (!['draft', 'sent', 'viewed', 'signed', 'declined', 'voided', 'completed'].includes(status)) {
+      throw new Error('Signature service returned an unknown request status.')
+    }
+    return {
+      status: status as 'draft' | 'sent' | 'viewed' | 'signed' | 'declined' | 'voided' | 'completed',
+      signers: signers.map((signer) => ({
+        employeeId: signer.employee_id,
+        status: signer.status as ContractSignatory['status'],
+        providerStatus: signer.provider_status ?? undefined,
+      })),
+    }
+  },
+  async voidRequest(requestId, accessToken) {
+    await invokeSignatureFunction(
+      'void-signature-request',
+      { requestId },
+      accessToken,
+    )
   },
 }
+
+// Typed or drawn signatures are simple electronic signatures; check legal sufficiency per jurisdiction.
 
 export const manualDocumentStore: DocumentStore = {
   async upload(contractId, url) {

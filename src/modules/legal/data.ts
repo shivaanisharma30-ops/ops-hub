@@ -145,12 +145,17 @@ export interface LegalApproval extends Entity {
 
 export interface ContractSignatory extends Entity {
   contractId: string
+  employeeId?: string
+  userId?: string
   name: string
   email: string
   internal: boolean
   order: number
-  status: 'pending' | 'sent' | 'viewed' | 'signed' | 'declined'
+  status: 'pending' | 'sent' | 'viewed' | 'signed' | 'declined' | 'voided'
   signedDate?: string
+  providerRecipientId?: string
+  providerStatus?: string
+  signatureRequestId?: string
 }
 
 export interface ContractComment extends Entity {

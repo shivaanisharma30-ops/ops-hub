@@ -26,3 +26,33 @@ These features need a backend or external service. The current UI is a localStor
 - [ ] Outlook / Microsoft Graph integration for email follow-ups where needed.
 
 The provider interfaces and current manual/local adapters are in `lib/providers.ts`. Do not treat those adapters as production integrations or as proof of legal sufficiency.
+
+## Internal employee e-signature setup
+
+The internal-only DocuSign integration is implemented as a server-backed Supabase Edge Function foundation.
+
+- Live signing is disabled until Supabase Auth, project environment variables and DocuSign secrets are configured.
+- The frontend uses registered `USERS` employee identities and never accepts external signatories or provider credentials.
+- Signatory status can only be updated by verified webhook events or server reconciliation.
+- SQL and RLS migration: `supabase/migrations/202612220001_legal_internal_signatures.sql`
+- Edge Functions: `supabase/functions/create-signature-request`, `supabase/functions/get-signing-link`, `supabase/functions/signature-provider-webhook`, and `supabase/functions/void-signature-request`.
+
+Required public frontend environment variables:
+
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_ANON_KEY`
+
+Required Supabase Edge Function secrets:
+
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `DOCUSIGN_INTEGRATION_KEY`
+- `DOCUSIGN_USER_ID`
+- `DOCUSIGN_ACCOUNT_ID`
+- `DOCUSIGN_RSA_PRIVATE_KEY`
+- `DOCUSIGN_AUTH_SERVER`
+- `DOCUSIGN_API_BASE`
+- `DOCUSIGN_WEBHOOK_SECRET`
+- `OPS_HUB_APP_URL`
+
+Completed document and evidence downloads must be verified through the webhook completion path. No frontend click or polling state is authoritative proof of signing.

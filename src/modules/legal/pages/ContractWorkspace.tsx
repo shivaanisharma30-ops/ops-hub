@@ -51,6 +51,12 @@ import { migrateContracts } from '@/modules/legal/lib/migration'
 import { isCurrentApprovalStep, matchPolicy } from '@/modules/legal/lib/approvalPolicies'
 import { canViewLegalContract, visibleLegalContracts } from '@/modules/legal/lib/access'
 import { createRenewalContract } from '@/modules/legal/lib/renewal'
+import { employeeSignatories, validateInternalSignatories } from '@/modules/legal/lib/signatures'
+import {
+  getSignatureSupabase,
+  signatureBackendConfigured,
+} from '@/modules/legal/lib/supabaseSignatureClient'
+import { supabaseSignatureProvider } from '@/modules/legal/lib/providers'
 import { ContractComments } from '@/modules/legal/pages/ContractComments'
 import {
   addCustomContractReminder,
@@ -1174,7 +1180,84 @@ function SignatoriesPanel({
       .filter((item) => item.contractId === contractId)
       .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt)),
   ))
-  const [editing, setEditing] = useState<ContractSignatory | 'new' | null>(null)
+  const contract = useContracts((state) =>
+    state.items.find((item) => item.id === contractId),
+  )
+  const [accessToken, setAccessToken] = useState('')
+  const [signingIn, setSigningIn] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [remoteSignatories, setRemoteSignatories] = useState<
+    Record<string, { status: ContractSignatory['status']; providerStatus?: string; signedAt?: string }>
+  >({})
+  const [remoteRequestStatus, setRemoteRequestStatus] = useState('')
+  const [editing, setEditing] = useState<boolean | null>(null)
+  const [error, setError] = useState('')
+  const hasOpenRequest = signatories.some(
+    (signatory) =>
+      signatory.signatureRequestId &&
+      ['draft', 'sent', 'viewed'].includes(signatory.providerStatus ?? ''),
+  ) || ['draft', 'sent', 'viewed'].includes(remoteRequestStatus)
+
+  const refreshProviderStatus = async () => {
+    if (!accessToken || !signatureBackendConfigured()) return
+    try {
+      const supabase = getSignatureSupabase()
+      const { data: signatureRequest, error: requestError } = await supabase
+        .from('legal_signature_requests')
+        .select('id, status')
+        .eq('contract_id', contractId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (requestError) throw requestError
+      if (!signatureRequest) return
+      setRemoteRequestStatus(signatureRequest.status)
+      const { data: rows, error: signerError } = await supabase
+        .from('legal_signature_signers')
+        .select('employee_id, status, provider_status, signed_at')
+        .eq('request_id', signatureRequest.id)
+      if (signerError) throw signerError
+      const next: typeof remoteSignatories = {}
+      rows.forEach((row) => {
+        next[row.employee_id] = {
+          status: row.status,
+          providerStatus: row.provider_status ?? undefined,
+          signedAt: row.signed_at ?? undefined,
+        }
+      })
+      setRemoteSignatories(next)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to refresh DocuSign status.')
+    }
+  }
+
+  useEffect(() => {
+    if (!accessToken) return
+    void refreshProviderStatus()
+    const interval = window.setInterval(() => void refreshProviderStatus(), 30000)
+    const onFocus = () => void refreshProviderStatus()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [accessToken, contractId])
+
+  useEffect(() => {
+    if (!signatureBackendConfigured()) return
+    const supabase = getSignatureSupabase()
+    supabase.auth.getSession().then(({ data, error: sessionError }) => {
+      if (sessionError) {
+        setError(`Unable to read the work account session: ${sessionError.message}`)
+        return
+      }
+      setAccessToken(data.session?.access_token ?? '')
+    })
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setAccessToken(session?.access_token ?? '')
+    })
+    return () => listener.subscription.unsubscribe()
+  }, [])
 
   const reorder = (index: number, offset: -1 | 1) => {
     const nextIndex = index + offset
@@ -1185,15 +1268,112 @@ function SignatoriesPanel({
     next.forEach((signatory, order) => store.update(signatory.id, { order: order + 1 }))
   }
 
+  const signInToSend = async () => {
+    setError('')
+    setSigningIn(true)
+    try {
+      const supabase = getSignatureSupabase()
+      const { error: authError } = await supabase.auth.signInWithOAuth({
+        provider: 'azure',
+        options: { scopes: 'email', redirectTo: window.location.href },
+      })
+      if (authError) throw authError
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to connect the work account.')
+      setSigningIn(false)
+    }
+  }
+
+  const sendRequest = async () => {
+    setError('')
+    if (hasOpenRequest) {
+      setError('An active signature request already exists for this contract.')
+      return
+    }
+    const drafts = signatories.map((signatory) => ({
+      employeeId: signatory.employeeId ?? signatory.userId ?? '',
+      name: signatory.name,
+      email: signatory.email,
+      order: signatory.order,
+    }))
+    const validationError = validateInternalSignatories(drafts)
+    if (validationError) {
+      setError(validationError)
+      return
+    }
+    if (!signatureBackendConfigured()) {
+      setError(
+        'Signature sending is unavailable until Supabase and DocuSign are configured. No signing request was sent.',
+      )
+      return
+    }
+    if (!accessToken) {
+      setError('Connect your authenticated Ops Hub work account before sending a signature request.')
+      return
+    }
+    if (!contract) {
+      setError('The contract could not be found.')
+      return
+    }
+    setSending(true)
+    try {
+      const document = await getContractDocument(contractId)
+      if (!document) {
+        throw new Error('Upload the original PDF in Edit contract before requesting signatures.')
+      }
+      const supabase = getSignatureSupabase()
+      const safeName = document.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+      const originalDocumentPath = `${contractId}/${uid()}-${safeName}`
+      const { error: uploadError } = await supabase.storage
+        .from('contract-originals')
+        .upload(originalDocumentPath, document.file, {
+          contentType: 'application/pdf',
+          upsert: false,
+        })
+      if (uploadError) throw uploadError
+
+      const result = await supabaseSignatureProvider.createRequest(
+        contract,
+        originalDocumentPath,
+        signatories,
+        accessToken,
+      )
+      const store = useContractSignatories.getState()
+      signatories.forEach((signatory) => {
+        store.update(signatory.id, {
+          status: 'pending',
+          providerStatus: 'draft',
+          signatureRequestId: result.requestId,
+        })
+      })
+      window.location.assign(result.senderViewUrl)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to send the signature request.')
+    } finally {
+      setSending(false)
+    }
+  }
+
   return (
     <>
       <Card
         title="Signatories"
         action={
           canEdit ? (
-            <Button size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setEditing('new')}>
-              Add signatory
-            </Button>
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setEditing(true)} disabled={hasOpenRequest}>
+                Select employees
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<Send size={14} />}
+                disabled={signatories.length === 0 || sending || hasOpenRequest}
+                onClick={sendRequest}
+              >
+                {sending ? 'Sending…' : 'Send signature request'}
+              </Button>
+            </div>
           ) : undefined
         }
       >
@@ -1209,23 +1389,30 @@ function SignatoriesPanel({
                     {signatory.internal && <span className="ml-2 text-xs font-normal text-ink-500">Internal</span>}
                   </p>
                   <p className="mt-1 text-xs text-ink-500">{signatory.email}</p>
-                  {signatory.signedDate && (
-                    <p className="mt-1 text-xs text-ink-500">Signed {formatDate(signatory.signedDate)}</p>
+                  {(remoteSignatories[signatory.employeeId ?? signatory.userId ?? '']?.signedAt || signatory.signedDate) && (
+                    <p className="mt-1 text-xs text-ink-500">Signed {formatDate(remoteSignatories[signatory.employeeId ?? signatory.userId ?? '']?.signedAt || signatory.signedDate)}</p>
+                  )}
+                  {(remoteSignatories[signatory.employeeId ?? signatory.userId ?? '']?.providerStatus || signatory.providerStatus) && (
+                    <p className="mt-1 text-xs text-ink-500">
+                      Provider status: {remoteSignatories[signatory.employeeId ?? signatory.userId ?? '']?.providerStatus || signatory.providerStatus}
+                    </p>
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Badge
                     tone={
-                      signatory.status === 'signed'
+                      (remoteSignatories[signatory.employeeId ?? signatory.userId ?? '']?.status ?? signatory.status) === 'signed'
                         ? 'green'
-                        : signatory.status === 'declined'
+                        : (remoteSignatories[signatory.employeeId ?? signatory.userId ?? '']?.status ?? signatory.status) === 'declined'
                           ? 'red'
-                          : signatory.status === 'pending'
+                          : (remoteSignatories[signatory.employeeId ?? signatory.userId ?? '']?.status ?? signatory.status) === 'voided'
+                            ? 'gray'
+                          : (remoteSignatories[signatory.employeeId ?? signatory.userId ?? '']?.status ?? signatory.status) === 'pending'
                             ? 'gray'
                             : 'blue'
                     }
                   >
-                    {signatory.status}
+                    {remoteSignatories[signatory.employeeId ?? signatory.userId ?? '']?.status ?? signatory.status}
                   </Badge>
                   {canEdit && (
                     <>
@@ -1235,11 +1422,11 @@ function SignatoriesPanel({
                       <Button size="sm" variant="ghost" aria-label={`Move ${signatory.name} later`} disabled={index === signatories.length - 1} onClick={() => reorder(index, 1)}>
                         <ArrowDown size={14} />
                       </Button>
-                      <Button size="sm" variant="secondary" onClick={() => setEditing(signatory)}>Edit</Button>
                       <Button
                         size="sm"
                         variant="ghost"
                         aria-label={`Remove ${signatory.name}`}
+                        disabled={hasOpenRequest}
                         onClick={() => useContractSignatories.getState().remove(signatory.id)}
                       >
                         <Trash2 size={14} />
@@ -1251,16 +1438,65 @@ function SignatoriesPanel({
             ))}
           </div>
         )}
+        {error && <p role="alert" className="mt-4 text-sm text-tone-red">{error}</p>}
+        {remoteRequestStatus && (
+          <p className="mt-3 text-xs text-ink-500">
+            DocuSign request: {remoteRequestStatus}. Status is verified from the signing service.
+          </p>
+        )}
+        {canEdit && hasOpenRequest && signatories.some((signatory) => signatory.providerStatus === 'draft') && accessToken && (
+          <div className="mt-4 flex justify-end">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={sending}
+              onClick={async () => {
+                const requestId = signatories.find((signatory) => signatory.signatureRequestId)?.signatureRequestId
+                if (!requestId || !accessToken) return
+                setSending(true)
+                setError('')
+                try {
+                  const result = await supabaseSignatureProvider.createSenderView(
+                    requestId,
+                    accessToken,
+                  )
+                  window.location.assign(result.url)
+                } catch (cause) {
+                  setError(cause instanceof Error ? cause.message : 'Unable to reopen DocuSign.')
+                  setSending(false)
+                }
+              }}
+            >
+              Configure tabs in DocuSign
+            </Button>
+          </div>
+        )}
+        {canEdit && signatureBackendConfigured() && !accessToken && (
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-md border border-line bg-canvas p-3">
+            <p className="text-xs text-ink-600">
+              Sign requests require an authenticated work account.
+            </p>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={signingIn}
+              onClick={signInToSend}
+            >
+              {signingIn ? 'Connecting…' : 'Connect work account'}
+            </Button>
+          </div>
+        )}
         <p className="mt-4 border-t border-line pt-3 text-xs text-ink-500">
-          Signatory statuses are maintained manually. Automatic e-signature integration is planned for a later phase.
+          External signatories are not supported. Signatory status can only change after a verified DocuSign webhook or server status reconciliation.
         </p>
       </Card>
-      {editing !== null && (
+      {editing && (
         <SignatoryModal
-          key={editing === 'new' ? 'new-signatory' : editing.id}
+          key={`${contractId}-employee-signatories`}
           contractId={contractId}
-          signatory={editing === 'new' ? undefined : editing}
-          defaultOrder={signatories.length + 1}
+          initialSelectedIds={signatories
+            .map((signatory) => signatory.employeeId ?? signatory.userId)
+            .filter((id): id is string => !!id)}
           onClose={() => setEditing(null)}
         />
       )}
@@ -1270,45 +1506,38 @@ function SignatoriesPanel({
 
 function SignatoryModal({
   contractId,
-  signatory,
-  defaultOrder,
+  initialSelectedIds,
   onClose,
 }: {
   contractId: string
-  signatory?: ContractSignatory
-  defaultOrder: number
+  initialSelectedIds: string[]
   onClose: () => void
 }) {
-  const [name, setName] = useState(signatory?.name ?? '')
-  const [email, setEmail] = useState(signatory?.email ?? '')
-  const [internal, setInternal] = useState(signatory?.internal ?? false)
-  const [order, setOrder] = useState((signatory?.order ?? defaultOrder).toString())
-  const [status, setStatus] = useState<ContractSignatory['status']>(signatory?.status ?? 'pending')
-  const [signedDate, setSignedDate] = useState(signatory?.signedDate ?? '')
+  const [selectedIds, setSelectedIds] = useState<string[]>(initialSelectedIds)
   const [error, setError] = useState('')
 
   const save = () => {
-    const orderNumber = Number(order)
-    if (!name.trim() || !email.trim().includes('@') || !Number.isInteger(orderNumber) || orderNumber < 1) {
-      setError('Enter the signatory name, a valid email address, and an order number of 1 or higher.')
+    const drafts = employeeSignatories(selectedIds)
+    const validationError = validateInternalSignatories(drafts)
+    if (validationError) {
+      setError(validationError)
       return
-    }
-    if (signedDate && !/^\d{4}-\d{2}-\d{2}$/.test(signedDate)) {
-      setError('Enter a valid signed date.')
-      return
-    }
-    const draft = {
-      contractId,
-      name: name.trim(),
-      email: email.trim(),
-      internal,
-      order: orderNumber,
-      status,
-      signedDate: signedDate || undefined,
     }
     const store = useContractSignatories.getState()
-    if (signatory) store.update(signatory.id, draft)
-    else store.add(draft)
+    const existing = store.items.filter((item) => item.contractId === contractId)
+    existing.forEach((item) => store.remove(item.id))
+    drafts.forEach((draft) => {
+      store.add({
+        contractId,
+        employeeId: draft.employeeId,
+        userId: draft.employeeId,
+        name: draft.name,
+        email: draft.email,
+        internal: true,
+        order: draft.order,
+        status: 'pending',
+      })
+    })
     onClose()
   }
 
@@ -1316,7 +1545,7 @@ function SignatoryModal({
     <Modal
       open
       onClose={onClose}
-      title={signatory ? 'Edit signatory' : 'Add signatory'}
+      title="Select employee signatories"
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -1325,37 +1554,36 @@ function SignatoryModal({
       }
     >
       <div className="space-y-4">
-        <Field label="Name">
-          <Input value={name} onChange={(event) => setName(event.target.value)} />
-        </Field>
-        <Field label="Email">
-          <Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} />
-        </Field>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Internal signatory">
-            <Select
-              value={internal ? 'yes' : 'no'}
-              options={[{ value: 'yes', label: 'Internal' }, { value: 'no', label: 'External' }]}
-              onChange={(event) => setInternal(event.target.value === 'yes')}
-            />
-          </Field>
-          <Field label="Order">
-            <Input type="number" min="1" step="1" value={order} onChange={(event) => setOrder(event.target.value)} />
-          </Field>
-          <Field label="Status">
-            <Select
-              value={status}
-              options={(['pending', 'sent', 'viewed', 'signed', 'declined'] as const).map((value) => ({
-                value,
-                label: value.replace(/^\w/, (letter) => letter.toUpperCase()),
-              }))}
-              onChange={(event) => setStatus(event.target.value as ContractSignatory['status'])}
-            />
-          </Field>
-          <Field label="Signed date">
-            <Input type="date" value={signedDate} onChange={(event) => setSignedDate(event.target.value)} />
-          </Field>
-        </div>
+        <fieldset className="space-y-2">
+          <legend className="text-xs font-medium text-ink-700">
+            Registered employees
+          </legend>
+          <div className="grid max-h-64 grid-cols-1 gap-2 overflow-auto rounded-md border border-line p-3 sm:grid-cols-2">
+            {USERS.map((employee) => (
+              <label key={employee.id} className="flex items-center gap-2 rounded-md px-2 py-1 text-sm text-ink-700">
+                <Input
+                  type="checkbox"
+                  className="size-4"
+                  checked={selectedIds.includes(employee.id)}
+                  onChange={(event) =>
+                    setSelectedIds((current) =>
+                      event.target.checked
+                        ? [...current, employee.id]
+                        : current.filter((id) => id !== employee.id),
+                    )
+                  }
+                />
+                <span>
+                  <span className="block">{employee.name}</span>
+                  <span className="block text-xs text-ink-400">{employee.department} · {employee.email}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <p className="text-xs text-ink-500">
+          Selection order becomes the sequential signing order. Use the move controls after saving to adjust it.
+        </p>
         {error && <p role="alert" className="text-sm text-tone-red">{error}</p>}
       </div>
     </Modal>
