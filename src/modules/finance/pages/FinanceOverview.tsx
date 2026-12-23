@@ -3,6 +3,7 @@ import { Card, StatCard } from '@/components/ui'
 import { daysUntil, formatMoney } from '@/core/utils'
 import {
   SAMPLE_BANK_OPENING_BALANCE_GBP,
+  isFinanceCurrency,
   invoiceTotalAmount,
   useInvoices,
 } from '@/modules/finance/data'
@@ -10,8 +11,11 @@ import {
 const LOW_BALANCE_THRESHOLD = 75000
 
 export function FinanceOverview() {
-  const invoices = useInvoices((s) => s.items)
-  const unpaid = invoices.filter((i) => i.status !== 'paid')
+  const allInvoices = useInvoices((s) => s.items)
+  const invoices = allInvoices.filter((invoice) =>
+    isFinanceCurrency(invoice.currency),
+  )
+  const unpaid = invoices.filter((i) => i.status !== 'paid' && i.status !== 'void')
   const overdue = unpaid.filter((i) => daysUntil(i.dueDate) < 0)
   const receivable = unpaid.reduce((sum, invoice) => sum + invoiceTotalAmount(invoice), 0)
   const bankBalance = SAMPLE_BANK_OPENING_BALANCE_GBP

@@ -17,24 +17,35 @@ import {
   StatCard,
   Textarea,
 } from "@/components/ui";
+import type { StatusOption } from "@/core/types";
 import { useCurrentUser } from "@/core/auth/authStore";
 import { USERS, userById } from "@/core/auth/users";
 import { formatDate, formatMoney, todayStr, uid } from "@/core/utils";
 import {
+  FINANCE_CURRENCIES,
   INVOICE_STATUS,
   SAMPLE_BANK_OPENING_BALANCE_GBP,
+  isFinanceCurrency,
   invoiceTotalAmount,
   useFinanceDailyEntries,
   useFinanceDailyUpdates,
+  useFinancePaymentOccurrences,
+  useFinancePaymentPlans,
   useInvoices,
   type FinanceDailyAction,
+  type FinanceDailyActionStatus,
   type FinanceDailyEntry,
   type FinanceDailyUpdate,
   type Invoice,
 } from "@/modules/finance/data";
+import { getScheduledFinancePayments } from "@/modules/finance/paymentService";
 
 type CashRow = Pick<FinanceDailyEntry, "date" | "type" | "amount" | "currency">;
 type CashTotals = Record<Invoice["currency"], number>;
+type DailyActionRow = FinanceDailyAction & {
+  reportDate: string;
+  status: FinanceDailyActionStatus;
+};
 type DailyUpdateDraft = Pick<
   FinanceDailyUpdate,
   | "headline"
@@ -44,9 +55,20 @@ type DailyUpdateDraft = Pick<
   | "actions"
 >;
 
-const currencies: Invoice["currency"][] = ["GBP", "INR", "USD"];
+const currencies = FINANCE_CURRENCIES;
+const dailyActionStatuses: StatusOption[] = [
+  { value: "open", label: "Open", tone: "gray" },
+  { value: "done", label: "Done", tone: "green" },
+];
 
-const emptyTotals = (): CashTotals => ({ GBP: 0, INR: 0, USD: 0 });
+const dateAfterDays = (date: string, days: number) => {
+  const [year, month, day] = date.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days))
+    .toISOString()
+    .slice(0, 10);
+};
+
+const emptyTotals = (): CashTotals => ({ GBP: 0, INR: 0 });
 
 const totalByType = (rows: CashRow[], type: CashRow["type"]) => {
   const totals = emptyTotals();
@@ -82,6 +104,7 @@ const emptyActionDraft = (ownerId: string): FinanceDailyAction => ({
   description: "",
   ownerId,
   dueDate: "",
+  status: "open",
 });
 
 const savedDraft = (update: FinanceDailyUpdate): DailyUpdateDraft => ({
@@ -96,6 +119,10 @@ export function DailyUpdate() {
   const entries = useFinanceDailyEntries((state) => state.items);
   const invoices = useInvoices((state) => state.items);
   const updates = useFinanceDailyUpdates((state) => state.items);
+  const paymentPlans = useFinancePaymentPlans((state) => state.items);
+  const paidPaymentOccurrences = useFinancePaymentOccurrences(
+    (state) => state.items,
+  );
   const user = useCurrentUser();
   const [selectedDate, setSelectedDate] = useState(todayStr());
   const [editorOpen, setEditorOpen] = useState(false);
@@ -104,24 +131,73 @@ export function DailyUpdate() {
     emptyActionDraft(user.id),
   );
   const [formError, setFormError] = useState("");
+  const [actionError, setActionError] = useState("");
 
   const report = updates.find((update) => update.date === selectedDate);
-  const paidInvoiceRows: CashRow[] = invoices
-    .filter((invoice) => invoice.status === "paid")
-    .map((invoice) => ({
-      date: invoice.paidDate ?? invoice.updatedAt.slice(0, 10),
-      type: "receipt",
-      amount: invoiceTotalAmount(invoice),
-      currency: invoice.currency,
-    }));
+  const dailyActions: DailyActionRow[] = updates
+    .filter((update) => update.date <= selectedDate)
+    .flatMap((update) =>
+      update.actions
+        .filter(
+          (action) => update.date === selectedDate || action.status !== "done",
+        )
+        .map((action) => {
+          const status: FinanceDailyActionStatus =
+            action.status === "done" ? "done" : "open";
+          return { ...action, reportDate: update.date, status };
+        }),
+    )
+    .sort(
+      (a, b) =>
+        a.dueDate.localeCompare(b.dueDate) ||
+        a.reportDate.localeCompare(b.reportDate),
+    );
+  const upcomingPaymentsEndDate = dateAfterDays(selectedDate, 7);
+  const upcomingPayments = getScheduledFinancePayments(
+    paymentPlans.filter((plan) => isFinanceCurrency(plan.currency)),
+    paidPaymentOccurrences,
+    selectedDate,
+  ).filter(
+    (payment) =>
+      payment.status === "upcoming" &&
+      payment.dueDate <= upcomingPaymentsEndDate,
+  ).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const upcomingPaymentTotals = FINANCE_CURRENCIES.flatMap((currency) => {
+    const currencyPayments = upcomingPayments.filter(
+      (payment) => payment.plan.currency === currency,
+    );
+    return currencyPayments.length
+      ? [
+          {
+            currency,
+            total: currencyPayments.reduce(
+              (sum, payment) => sum + payment.plan.amount,
+              0,
+            ),
+          },
+        ]
+      : [];
+  });
+  const financeInvoices = invoices.filter((invoice) =>
+    isFinanceCurrency(invoice.currency),
+  );
   const cashRows: CashRow[] = [
-    ...entries.map(({ date, type, amount, currency }) => ({
-      date,
-      type,
-      amount,
-      currency,
-    })),
-    ...paidInvoiceRows,
+    ...entries
+      .filter((entry) => isFinanceCurrency(entry.currency))
+      .map(({ date, type, amount, currency }) => ({
+        date,
+        type,
+        amount,
+        currency,
+      })),
+    ...financeInvoices
+      .filter((invoice) => invoice.status === "paid")
+      .map((invoice) => ({
+        date: invoice.paidDate ?? invoice.updatedAt.slice(0, 10),
+        type: "receipt" as const,
+        amount: invoiceTotalAmount(invoice),
+        currency: invoice.currency,
+      })),
   ];
   const dailyRows = cashRows.filter((row) => row.date === selectedDate);
   const openingBalance = emptyTotals();
@@ -135,13 +211,16 @@ export function DailyUpdate() {
   const receipts = totalByType(dailyRows, "receipt");
   const payments = totalByType(dailyRows, "payment");
 
-  const issuedInvoices = invoices.filter(
+  const issuedInvoices = financeInvoices.filter(
     (invoice) =>
       invoice.issueDate === selectedDate && invoice.status !== "draft",
   );
-  const unpaidInvoices = invoices
+  const unpaidInvoices = financeInvoices
     .filter(
-      (invoice) => invoice.status !== "paid" && invoice.status !== "draft",
+      (invoice) =>
+        invoice.status !== "paid" &&
+        invoice.status !== "draft" &&
+        invoice.status !== "void",
     )
     .sort((a, b) => invoiceTotalAmount(b) - invoiceTotalAmount(a));
   const overdueInvoices = unpaidInvoices.filter(
@@ -176,6 +255,39 @@ export function DailyUpdate() {
     }));
   };
 
+  const updateActionStatus = (
+    actionId: string,
+    status: FinanceDailyActionStatus,
+  ) => {
+    const sourceUpdate = useFinanceDailyUpdates
+      .getState()
+      .items.find((update) =>
+        update.actions.some((action) => action.id === actionId),
+      );
+    if (!sourceUpdate) {
+      const error = new Error(`Could not find daily action ${actionId}.`);
+      console.error("Failed to update daily finance action.", error);
+      setActionError(
+        "Could not update this action. Refresh the page and try again.",
+      );
+      return;
+    }
+
+    try {
+      useFinanceDailyUpdates.getState().update(sourceUpdate.id, {
+        actions: sourceUpdate.actions.map((action) =>
+          action.id === actionId ? { ...action, status } : action,
+        ),
+      });
+      setActionError("");
+    } catch (error) {
+      console.error("Failed to update daily finance action.", error);
+      setActionError(
+        "Could not update this action in this browser. Check browser storage and try again.",
+      );
+    }
+  };
+
   const saveUpdate = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const headline = draft.headline.trim();
@@ -195,20 +307,27 @@ export function DailyUpdate() {
         description: action.description.trim(),
       })),
     };
-    const existing = useFinanceDailyUpdates
-      .getState()
-      .items.find((update) => update.date === selectedDate);
-    if (existing) {
-      useFinanceDailyUpdates
+    try {
+      const existing = useFinanceDailyUpdates
         .getState()
-        .update(existing.id, { ...values, date: selectedDate });
-    } else {
-      useFinanceDailyUpdates
-        .getState()
-        .add({ ...values, date: selectedDate, ownerId: user.id });
+        .items.find((update) => update.date === selectedDate);
+      if (existing) {
+        useFinanceDailyUpdates
+          .getState()
+          .update(existing.id, { ...values, date: selectedDate });
+      } else {
+        useFinanceDailyUpdates
+          .getState()
+          .add({ ...values, date: selectedDate, ownerId: user.id });
+      }
+      setEditorOpen(false);
+      setFormError("");
+    } catch (error) {
+      console.error("Failed to save daily finance update.", error);
+      setFormError(
+        "Could not save this update to this browser. Your changes are still in the form; check browser storage and try again.",
+      );
     }
-    setEditorOpen(false);
-    setFormError("");
   };
 
   const updateActionLabel = report ? "Edit daily update" : "Write daily update";
@@ -399,10 +518,58 @@ export function DailyUpdate() {
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         <Card title="Upcoming payments">
           <p className="mb-3 text-xs text-ink-400">
-            Add payments you expect to make soon, such as salaries, supplier
-            bills or taxes. Include the amount and due date.
+            Unpaid planned payments due from {formatDate(selectedDate)} through{" "}
+            {formatDate(upcomingPaymentsEndDate)} are listed from the Payments
+            tab.
           </p>
-          {showNote(report?.upcomingPayments)}
+          <Board
+            rows={upcomingPayments}
+            titleHeader="Payee"
+            title={(payment) => payment.plan.payee}
+            emptyText="No payments due in the next 7 days"
+            columns={[
+              {
+                key: "category",
+                header: "Category",
+                type: "text",
+                value: (payment) => payment.plan.category,
+              },
+              {
+                key: "amount",
+                header: "Amount",
+                type: "custom",
+                width: 150,
+                render: (payment) => (
+                  <span className="tabular-nums">
+                    {payment.plan.currency}{" "}
+                    {formatMoney(payment.plan.amount, payment.plan.currency)}
+                  </span>
+                ),
+              },
+              {
+                key: "dueDate",
+                header: "Due date",
+                type: "date",
+                value: (payment) => payment.dueDate,
+              },
+            ]}
+          />
+          {upcomingPaymentTotals.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-sm">
+              <span className="font-medium text-ink-700">Totals</span>
+              {upcomingPaymentTotals.map(({ currency, total }) => (
+                <span key={currency} className="font-semibold text-ink-900">
+                  {currency} {formatMoney(total, currency)}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="mt-3 border-t border-line pt-3">
+            <h3 className="mb-2 text-sm font-medium text-ink-900">
+              Manual note
+            </h3>
+            {showNote(report?.upcomingPayments)}
+          </div>
         </Card>
         <Card title="Issues or risks">
           <p className="mb-3 text-xs text-ink-400">
@@ -415,14 +582,33 @@ export function DailyUpdate() {
 
       <Card title="Actions" padded={false}>
         <p className="px-4 pt-4 text-sm text-ink-500">
-          Next steps, each with a person responsible and a due date.
+          Open actions from this and earlier updates are shown once. Actions
+          past their due date are marked overdue for this report date.
         </p>
+        {actionError && (
+          <p role="alert" className="px-4 pt-3 text-sm text-tone-red">
+            {actionError}
+          </p>
+        )}
         <Board
-          rows={report?.actions ?? []}
+          rows={dailyActions}
           titleHeader="Action"
           title={(action) => action.description}
           emptyText="No next steps recorded for this date."
           columns={[
+            {
+              key: "status",
+              header: "Status",
+              type: "status",
+              width: 120,
+              options: dailyActionStatuses,
+              value: (action) => action.status,
+              onChange: (action, value) => {
+                if (value === "open" || value === "done") {
+                  updateActionStatus(action.id, value);
+                }
+              },
+            },
             {
               key: "owner",
               header: "Owner",
@@ -431,10 +617,36 @@ export function DailyUpdate() {
               render: (action) => userById(action.ownerId)?.name ?? "Unknown",
             },
             {
+              key: "reportDate",
+              header: "Added",
+              type: "date",
+              value: (action) => action.reportDate,
+              noOverdue: true,
+            },
+            {
               key: "dueDate",
               header: "Due by",
-              type: "date",
-              value: (action) => action.dueDate,
+              type: "custom",
+              width: 150,
+              render: (action) => (
+                <span className="whitespace-nowrap">
+                  <span
+                    className={
+                      action.status === "open" && action.dueDate < selectedDate
+                        ? "font-medium text-tone-red"
+                        : ""
+                    }
+                  >
+                    {formatDate(action.dueDate)}
+                  </span>
+                  {action.status === "open" &&
+                    action.dueDate < selectedDate && (
+                      <span className="ml-2 font-medium text-tone-red">
+                        Overdue
+                      </span>
+                    )}
+                </span>
+              ),
             },
           ]}
         />
@@ -468,7 +680,6 @@ export function DailyUpdate() {
           <Field label="Short summary">
             <Textarea
               rows={2}
-              required
               value={draft.headline}
               onChange={(event) =>
                 setDraft((current) => ({
@@ -590,7 +801,8 @@ export function DailyUpdate() {
                       </span>
                       <span className="text-xs text-ink-500">
                         {userById(action.ownerId)?.name ?? "Unknown"} · due{" "}
-                        {formatDate(action.dueDate)}
+                        {formatDate(action.dueDate)} ·{" "}
+                        {action.status === "done" ? "Done" : "Open"}
                       </span>
                     </span>
                     <Button

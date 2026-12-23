@@ -90,7 +90,11 @@ const emptyDraft = (clientId = ""): InvoiceDraft => ({
 
 const emptyAddressDraft = (): AddressDraft => ({ name: "", address: "" });
 
-export function GenerateInvoice() {
+export function GenerateInvoice({
+  mode = "invoice",
+}: {
+  mode?: "invoice" | "settings";
+}) {
   const invoices = useInvoices((state) => state.items);
   const clients = useFinanceClients((state) => state.items);
   const companyProfile = useFinanceCompanyProfile((state) => state.items[0]);
@@ -139,6 +143,13 @@ export function GenerateInvoice() {
     setOpen(false);
     setDraft(emptyDraft(clients[0]?.id ?? ""));
     setInvoiceError("");
+  };
+
+  const openAddClient = () => {
+    setEditingClientId(null);
+    setClientDraft(emptyAddressDraft());
+    setClientError("");
+    setClientModalOpen(true);
   };
 
   const editClient = (client: FinanceClient) => {
@@ -232,20 +243,15 @@ export function GenerateInvoice() {
 
   return (
     <div className="space-y-5">
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <Card
-          title="Invoice template"
-          action={
+      <Card
+        title={mode === "settings" ? "Invoice settings" : "Invoice template"}
+        action={
+          mode === "settings" ? (
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="secondary"
                 icon={<Plus size={15} />}
-                onClick={() => {
-                  setEditingClientId(null);
-                  setClientDraft(emptyAddressDraft());
-                  setClientError("");
-                  setClientModalOpen(true);
-                }}
+                onClick={openAddClient}
               >
                 Add client
               </Button>
@@ -259,12 +265,48 @@ export function GenerateInvoice() {
               >
                 Company details
               </Button>
-              <Button icon={<FilePlus2 size={16} />} onClick={openTemplate}>
-                Create invoice
-              </Button>
             </div>
-          }
-        >
+          ) : (
+            <Button icon={<FilePlus2 size={16} />} onClick={openTemplate}>
+              Create invoice
+            </Button>
+          )
+        }
+      >
+        {mode === "settings" ? (
+          <div className="space-y-3">
+            <p className="text-sm text-ink-500">
+              Manage company details and saved client records used on invoices.
+            </p>
+            <div className="space-y-2 border-t border-line pt-3">
+              <p className="text-xs font-medium text-ink-500">
+                Saved clients ({clients.length})
+              </p>
+              {clients.map((client) => (
+                <div
+                  key={client.id}
+                  className="flex items-start justify-between gap-3 rounded-md bg-canvas px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-ink-800">
+                      {client.name}
+                    </p>
+                    <p className="whitespace-pre-line text-xs text-ink-500">
+                      {client.address}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => editClient(client)}
+                  >
+                    Edit
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
           <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_15rem]">
             <div className="space-y-3">
               <p className="text-sm text-ink-500">
@@ -275,33 +317,14 @@ export function GenerateInvoice() {
                 Client addresses come from saved Finance client records. New
                 invoices keep a snapshot of both company and client addresses.
               </p>
-              <div className="space-y-2 border-t border-line pt-3">
-                <p className="text-xs font-medium text-ink-500">
-                  Saved clients ({clients.length})
-                </p>
-                {clients.map((client) => (
-                  <div
-                    key={client.id}
-                    className="flex items-start justify-between gap-3 rounded-md bg-canvas px-3 py-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-ink-800">
-                        {client.name}
-                      </p>
-                      <p className="whitespace-pre-line text-xs text-ink-500">
-                        {client.address}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => editClient(client)}
-                    >
-                      Edit
-                    </Button>
-                  </div>
-                ))}
-              </div>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:underline"
+                onClick={openAddClient}
+              >
+                <Plus size={14} />
+                Add new client
+              </button>
             </div>
             <StatCard
               label="Next invoice number"
@@ -311,149 +334,151 @@ export function GenerateInvoice() {
               hint="Assigned when the invoice is created"
             />
           </div>
-        </Card>
-      </div>
-
-      <Card
-        title="Invoice preview"
-        action={
-          <span className="rounded-full bg-tone-gray/10 px-2.5 py-1 text-xs font-medium text-ink-500">
-            Draft preview
-          </span>
-        }
-      >
-        <div className="mx-auto max-w-4xl space-y-6 rounded-lg border border-line bg-surface p-5 sm:p-8">
-          <header className="flex flex-col justify-between gap-5 border-b border-line pb-6 sm:flex-row">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
-                From
-              </p>
-              <h2 className="mt-1 text-xl font-semibold text-ink-900">
-                {companyProfile.name}
-              </h2>
-              <p className="mt-1 whitespace-pre-line text-sm text-ink-500">
-                {companyProfile.address}
-              </p>
-            </div>
-            <div className="sm:text-right">
-              <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
-                Invoice
-              </p>
-              <p className="mt-1 text-2xl font-semibold text-ink-900">
-                {upcomingNumber}
-              </p>
-              <p className="mt-1 text-xs text-ink-400">
-                Number is assigned when you create the invoice
-              </p>
-            </div>
-          </header>
-
-          <section className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-lg bg-canvas p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
-                Bill to
-              </p>
-              <p className="mt-2 text-sm font-semibold text-ink-900">
-                {selectedClient?.name || "Choose a saved client"}
-              </p>
-              <p className="mt-1 whitespace-pre-line text-sm text-ink-500">
-                {selectedClient?.address || "Client address will appear here"}
-              </p>
-            </div>
-            <div className="rounded-lg bg-canvas p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
-                Issue date
-              </p>
-              <p className="mt-2 text-sm font-medium text-ink-900">
-                {formatDate(draft.issueDate)}
-              </p>
-            </div>
-            <div className="rounded-lg bg-canvas p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
-                Payment due
-              </p>
-              <p className="mt-2 text-sm font-medium text-ink-900">
-                {formatDate(draft.dueDate)}
-              </p>
-            </div>
-          </section>
-
-          <div className="overflow-hidden rounded-lg border border-line">
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 bg-canvas px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-500">
-              <span>Description</span>
-              <span className="text-right">Subtotal</span>
-            </div>
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 px-4 py-4 text-sm">
-              <span className="text-ink-700">
-                {draft.description?.trim() ||
-                  "Description of goods or services"}
-              </span>
-              <span className="text-right font-medium text-ink-900">
-                {formatMoney(draft.amount, draft.currency)}
-              </span>
-            </div>
-          </div>
-
-          <div className="ml-auto max-w-xs space-y-3">
-            <div className="flex justify-between gap-4 text-sm">
-              <span className="text-ink-500">Subtotal</span>
-              <span className="font-medium text-ink-900">
-                {formatMoney(draft.amount, draft.currency)}
-              </span>
-            </div>
-            <div className="flex justify-between gap-4 text-sm">
-              <span className="text-ink-500">{invoiceTaxLabel(draft)}</span>
-              <span className="font-medium text-ink-900">
-                {formatMoney(draftTaxAmount, draft.currency)}
-              </span>
-            </div>
-            <div className="flex justify-between gap-4 border-t border-line pt-3 text-sm">
-              <span className="font-semibold text-ink-900">
-                Total including tax
-              </span>
-              <span className="font-semibold text-ink-900">
-                {formatMoney(draftTotal, draft.currency)}
-              </span>
-            </div>
-            <div className="flex justify-between gap-4 border-t border-line pt-3">
-              <span className="font-semibold text-ink-900">Amount due</span>
-              <span className="text-lg font-semibold text-ink-900">
-                {formatMoney(draftTotal, draft.currency)}
-              </span>
-            </div>
-          </div>
-
-          <section className="space-y-2 border-t border-line pt-4">
-            <h3 className="text-sm font-semibold text-ink-900">
-              Bank transfer details
-            </h3>
-            {bankDetails.length > 0 ? (
-              <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-                {bankDetails.map((detail) => (
-                  <div
-                    key={detail.label}
-                    className="flex justify-between gap-3"
-                  >
-                    <dt className="text-ink-500">{detail.label}</dt>
-                    <dd className="text-right font-medium text-ink-900">
-                      {detail.value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            ) : (
-              <p className="text-sm text-ink-500">
-                Add your bank details in Company details to include payment
-                instructions.
-              </p>
-            )}
-          </section>
-
-          <p className="border-t border-line pt-4 text-xs text-ink-500">
-            Please arrange payment by the due date shown above.
-          </p>
-        </div>
+        )}
       </Card>
+
+      {mode === "invoice" && (
+        <Card
+          title="Invoice preview"
+          action={
+            <span className="rounded-full bg-tone-gray/10 px-2.5 py-1 text-xs font-medium text-ink-500">
+              Draft preview
+            </span>
+          }
+        >
+          <div className="mx-auto max-w-4xl space-y-6 rounded-lg border border-line bg-surface p-5 sm:p-8">
+            <header className="flex flex-col justify-between gap-5 border-b border-line pb-6 sm:flex-row">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+                  From
+                </p>
+                <h2 className="mt-1 text-xl font-semibold text-ink-900">
+                  {companyProfile.name}
+                </h2>
+                <p className="mt-1 whitespace-pre-line text-sm text-ink-500">
+                  {companyProfile.address}
+                </p>
+              </div>
+              <div className="sm:text-right">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+                  Invoice
+                </p>
+                <p className="mt-1 text-2xl font-semibold text-ink-900">
+                  {upcomingNumber}
+                </p>
+                <p className="mt-1 text-xs text-ink-400">
+                  Number is assigned when you create the invoice
+                </p>
+              </div>
+            </header>
+
+            <section className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-lg bg-canvas p-4">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+                  Bill to
+                </p>
+                <p className="mt-2 text-sm font-semibold text-ink-900">
+                  {selectedClient?.name || "Choose a saved client"}
+                </p>
+                <p className="mt-1 whitespace-pre-line text-sm text-ink-500">
+                  {selectedClient?.address || "Client address will appear here"}
+                </p>
+              </div>
+              <div className="rounded-lg bg-canvas p-4">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+                  Issue date
+                </p>
+                <p className="mt-2 text-sm font-medium text-ink-900">
+                  {formatDate(draft.issueDate)}
+                </p>
+              </div>
+              <div className="rounded-lg bg-canvas p-4">
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">
+                  Payment due
+                </p>
+                <p className="mt-2 text-sm font-medium text-ink-900">
+                  {formatDate(draft.dueDate)}
+                </p>
+              </div>
+            </section>
+
+            <div className="overflow-hidden rounded-lg border border-line">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 bg-canvas px-4 py-3 text-xs font-semibold uppercase tracking-wide text-ink-500">
+                <span>Description</span>
+                <span className="text-right">Subtotal</span>
+              </div>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 px-4 py-4 text-sm">
+                <span className="text-ink-700">
+                  {draft.description?.trim() ||
+                    "Description of goods or services"}
+                </span>
+                <span className="text-right font-medium text-ink-900">
+                  {formatMoney(draft.amount, draft.currency)}
+                </span>
+              </div>
+            </div>
+
+            <div className="ml-auto max-w-xs space-y-3">
+              <div className="flex justify-between gap-4 text-sm">
+                <span className="text-ink-500">Subtotal</span>
+                <span className="font-medium text-ink-900">
+                  {formatMoney(draft.amount, draft.currency)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4 text-sm">
+                <span className="text-ink-500">{invoiceTaxLabel(draft)}</span>
+                <span className="font-medium text-ink-900">
+                  {formatMoney(draftTaxAmount, draft.currency)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4 border-t border-line pt-3 text-sm">
+                <span className="font-semibold text-ink-900">
+                  Total including tax
+                </span>
+                <span className="font-semibold text-ink-900">
+                  {formatMoney(draftTotal, draft.currency)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4 border-t border-line pt-3">
+                <span className="font-semibold text-ink-900">Amount due</span>
+                <span className="text-lg font-semibold text-ink-900">
+                  {formatMoney(draftTotal, draft.currency)}
+                </span>
+              </div>
+            </div>
+
+            <section className="space-y-2 border-t border-line pt-4">
+              <h3 className="text-sm font-semibold text-ink-900">
+                Bank transfer details
+              </h3>
+              {bankDetails.length > 0 ? (
+                <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+                  {bankDetails.map((detail) => (
+                    <div
+                      key={detail.label}
+                      className="flex justify-between gap-3"
+                    >
+                      <dt className="text-ink-500">{detail.label}</dt>
+                      <dd className="text-right font-medium text-ink-900">
+                        {detail.value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <p className="text-sm text-ink-500">
+                  Add your bank details in Company details to include payment
+                  instructions.
+                </p>
+              )}
+            </section>
+
+            <p className="border-t border-line pt-4 text-xs text-ink-500">
+              Please arrange payment by the due date shown above.
+            </p>
+          </div>
+        </Card>
+      )}
 
       {createdNumber && (
         <div
@@ -508,7 +533,6 @@ export function GenerateInvoice() {
                 options={[
                   { value: "GBP", label: "GBP - British pound" },
                   { value: "INR", label: "INR - Indian rupee" },
-                  { value: "USD", label: "USD - US dollar" },
                 ]}
                 onChange={(event) =>
                   setDraft((current) => {
