@@ -5,14 +5,16 @@ import { invoiceTotalAmount, useInvoices } from "@/modules/finance/data";
 import { CashFlow } from "@/modules/finance/pages/CashFlow";
 import { DailyUpdate } from "@/modules/finance/pages/DailyUpdate";
 import { FinanceOverview } from "@/modules/finance/pages/FinanceOverview";
-import { GenerateInvoice } from "@/modules/finance/pages/GenerateInvoice";
 import { Invoices } from "@/modules/finance/pages/Invoices";
+import { MonthlyCashFlow } from "@/modules/finance/pages/MonthlyCashFlow";
+import { Payments } from "@/modules/finance/pages/Payments";
 import { PaymentFollowUps } from "@/modules/finance/pages/PaymentFollowUps";
 
 export default defineModule({
   id: "finance",
   name: "Finance",
-  description: "Cash flow, daily updates, invoices and payment follow-ups",
+  description:
+    "Cash flow, planned payments, daily updates, invoices and payment follow-ups",
   icon: PoundSterling,
   tone: "green",
   owner: "Kritika",
@@ -20,11 +22,20 @@ export default defineModule({
   pages: [
     { path: "", label: "Overview", element: FinanceOverview },
     { path: "invoices", label: "Invoices", element: Invoices },
-    { path: "generate", label: "Generate invoice", element: GenerateInvoice },
     {
       path: "cashflow",
       label: "Cash flow",
       element: CashFlow,
+    },
+    {
+      path: "monthly-cashflow",
+      label: "12-month trend",
+      element: MonthlyCashFlow,
+    },
+    {
+      path: "payments",
+      label: "Payments",
+      element: Payments,
     },
     {
       path: "daily",
@@ -43,7 +54,7 @@ export default defineModule({
   },
   HomeWidget: () => {
     const unpaid = useInvoices((s) => s.items).filter(
-      (i) => i.status !== "paid",
+      (i) => i.status !== "paid" && i.status !== "void",
     );
     return (
       <p className="text-sm text-ink-500">

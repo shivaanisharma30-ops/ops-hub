@@ -25,14 +25,19 @@ export interface Invoice extends Entity {
   swiftCode?: string;
   description?: string;
   amount: number;
-  currency: "GBP" | "INR" | "USD";
+  currency: FinanceCurrency;
   issueDate: string;
   dueDate: string;
-  status: "draft" | "sent" | "part_paid" | "paid" | "overdue";
+  status: "draft" | "sent" | "part_paid" | "paid" | "overdue" | "void";
   ownerId: string;
 }
 
 export type InvoiceTaxType = "none" | "vat" | "gst";
+export const FINANCE_CURRENCIES = ["GBP", "INR"] as const;
+export type FinanceCurrency = (typeof FINANCE_CURRENCIES)[number];
+
+export const isFinanceCurrency = (currency: string): currency is FinanceCurrency =>
+  FINANCE_CURRENCIES.some((supportedCurrency) => supportedCurrency === currency);
 
 export interface FinanceClient extends Entity {
   name: string;
@@ -58,13 +63,37 @@ export interface FinanceDailyEntry extends Entity {
   currency: Invoice["currency"];
   bankProfileId: string;
   ownerId: string;
+  plannedPaymentOccurrenceId?: string;
 }
+
+export type FinancePaymentRepeat = "once" | "monthly";
+
+export interface FinancePaymentPlan extends Entity {
+  payee: string;
+  category: string;
+  amount: number;
+  currency: Invoice["currency"];
+  dueDate: string;
+  repeat: FinancePaymentRepeat;
+  endDate?: string;
+  ownerId: string;
+}
+
+export interface FinancePaymentOccurrence extends Entity {
+  planId: string;
+  dueDate: string;
+  paymentDate: string;
+  cashFlowEntryId?: string;
+}
+
+export type FinanceDailyActionStatus = "open" | "done";
 
 export interface FinanceDailyAction {
   id: string;
   description: string;
   ownerId: string;
   dueDate: string;
+  status?: FinanceDailyActionStatus;
 }
 
 export interface FinanceDailyUpdate extends Entity {
@@ -77,12 +106,22 @@ export interface FinanceDailyUpdate extends Entity {
   ownerId: string;
 }
 
+export interface FinanceInvoiceFollowUp extends Entity {
+  invoiceId: string;
+  lastContactedDate?: string;
+  note?: string;
+  promisedPaymentDate?: string;
+  nextFollowUpDate?: string;
+  ownerId: string;
+}
+
 export const INVOICE_STATUS: StatusOption[] = [
   { value: "draft", label: "Draft", tone: "gray" },
   { value: "sent", label: "Sent", tone: "blue" },
   { value: "part_paid", label: "Part paid", tone: "orange" },
   { value: "paid", label: "Paid", tone: "green" },
   { value: "overdue", label: "Overdue", tone: "red" },
+  { value: "void", label: "Void", tone: "gray" },
 ];
 
 export const INVOICE_TAX_BY_CURRENCY: Record<
@@ -91,7 +130,6 @@ export const INVOICE_TAX_BY_CURRENCY: Record<
 > = {
   GBP: { type: "vat", rate: 20 },
   INR: { type: "gst", rate: 18 },
-  USD: { type: "none", rate: 0 },
 };
 
 export const invoiceTaxOptions = (
@@ -133,6 +171,15 @@ export const invoiceTaxLabel = (
 };
 
 export const PAYMENT_FOLLOW_UP_INTERVALS = [6];
+export const FINANCE_PAYMENT_CATEGORIES = [
+  "Payroll",
+  "Rent",
+  "Utilities",
+  "Suppliers",
+  "Taxes",
+  "Software",
+  "Other",
+];
 export const SAMPLE_BANK_OPENING_BALANCE_GBP = 61000;
 
 export const useInvoices = createCollection<Invoice>("finance.invoices", [
@@ -202,6 +249,16 @@ export const useFinanceDailyEntries = createCollection<FinanceDailyEntry>(
   "finance.daily-entries",
 );
 
+export const useFinancePaymentPlans = createCollection<FinancePaymentPlan>(
+  "finance.payment-plans",
+);
+
+export const useFinancePaymentOccurrences =
+  createCollection<FinancePaymentOccurrence>("finance.payment-occurrences");
+
 export const useFinanceDailyUpdates = createCollection<FinanceDailyUpdate>(
   "finance.daily-updates",
 );
+
+export const useFinanceInvoiceFollowUps =
+  createCollection<FinanceInvoiceFollowUp>("finance.invoice-follow-ups");

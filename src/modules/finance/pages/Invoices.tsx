@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Download, Eye, Pencil, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, Eye, Plus, Settings } from "lucide-react";
 import {
   Badge,
   Board,
@@ -12,8 +12,16 @@ import {
   searchRows,
 } from "@/components/ui";
 import { useReminders } from "@/core/reminders/reminderStore";
-import { formatDate, formatMoney, todayStr } from "@/core/utils";
+import { formatDate, formatMoney } from "@/core/utils";
+import { GenerateInvoice } from "@/modules/finance/pages/GenerateInvoice";
 import {
+  deleteDraftInvoice,
+  setInvoiceStatus,
+  updateDraftInvoice,
+  voidInvoiceRecord,
+} from "@/modules/finance/invoiceService";
+import {
+  isFinanceCurrency,
   INVOICE_TAX_BY_CURRENCY,
   INVOICE_STATUS,
   invoiceTaxAmount,
@@ -47,14 +55,17 @@ interface InvoiceEditDraft {
  */
 export function Invoices() {
   const items = useInvoices((s) => s.items);
-  const update = useInvoices((s) => s.update);
   const reminders = useReminders((s) => s.items);
   const clients = useFinanceClients((s) => s.items);
   const companyProfile = useFinanceCompanyProfile((s) => s.items[0]);
   const [q, setQ] = useState("");
+  const [invoiceScreen, setInvoiceScreen] = useState<
+    "list" | "create" | "settings"
+  >("list");
   const [viewingInvoice, setViewingInvoice] = useState<Invoice | null>(null);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [deletingInvoice, setDeletingInvoice] = useState<Invoice | null>(null);
+  const [voidingInvoice, setVoidingInvoice] = useState<Invoice | null>(null);
   const [editDraft, setEditDraft] = useState<InvoiceEditDraft | null>(null);
   const [downloadError, setDownloadError] = useState("");
   const selectedEditClient = clients.find(
@@ -90,7 +101,9 @@ export function Invoices() {
       (r) => r.link === `/finance/invoices#${inv.id}` && r.status === "open",
     );
   useEffect(() => {
-    for (const invoice of items) {
+    for (const invoice of items.filter((item) =>
+      isFinanceCurrency(item.currency),
+    )) {
       syncInvoicePaymentReminder(invoice);
     }
   }, [items, reminders]);
@@ -216,27 +229,11 @@ export function Invoices() {
     setDownloadError("");
   };
 
-  const updateInvoiceAndFollowUps = (
-    invoice: Invoice,
-    patch: Partial<Omit<Invoice, "id" | "createdAt" | "updatedAt">>,
-  ) => {
-    const invoicePatch = { ...patch };
-    if (patch.status === "paid") {
-      invoicePatch.paidDate =
-        invoice.status === "paid"
-          ? (invoice.paidDate ?? invoice.updatedAt.slice(0, 10))
-          : todayStr();
-    } else if (patch.status && invoice.status === "paid") {
-      invoicePatch.paidDate = undefined;
-    } else if (invoice.status === "paid") {
-      invoicePatch.paidDate ??= invoice.updatedAt.slice(0, 10);
+  const openEdit = (invoice: Invoice) => {
+    if (invoice.status !== "draft") {
+      throw new Error("Only draft invoices can be edited.");
     }
 
-    update(invoice.id, invoicePatch);
-    syncInvoicePaymentReminder({ ...invoice, ...invoicePatch });
-  };
-
-  const openEdit = (invoice: Invoice) => {
     setEditingInvoice(invoice);
     setEditDraft({
       clientId: invoice.clientId ?? "",
@@ -261,14 +258,17 @@ export function Invoices() {
       throw new Error("Cannot delete invoice: no invoice is selected.");
     }
 
-    const link = `/finance/invoices#${deletingInvoice.id}`;
-    useInvoices.getState().remove(deletingInvoice.id);
-    for (const reminder of useReminders
-      .getState()
-      .items.filter((item) => item.link === link)) {
-      useReminders.getState().remove(reminder.id);
-    }
+    deleteDraftInvoice(deletingInvoice.id);
     setDeletingInvoice(null);
+  };
+
+  const voidSelectedInvoice = () => {
+    if (!voidingInvoice) {
+      throw new Error("Cannot void invoice: no invoice is selected.");
+    }
+
+    voidInvoiceRecord(voidingInvoice.id);
+    setVoidingInvoice(null);
   };
 
   const saveEdit = (event: FormEvent<HTMLFormElement>) => {
@@ -280,7 +280,7 @@ export function Invoices() {
     }
 
     const client = clients.find((item) => item.id === editDraft.clientId);
-    updateInvoiceAndFollowUps(editingInvoice, {
+    updateDraftInvoice(editingInvoice.id, {
       description: editDraft.description.trim(),
       amount: editDraft.amount,
       currency: editDraft.currency,
@@ -301,118 +301,201 @@ export function Invoices() {
     closeEdit();
   };
 
-  return (
+  return invoiceScreen !== "list" ? (
+    <div className="space-y-4">
+      <button
+        type="button"
+        className="inline-flex items-center gap-2 text-sm font-medium text-brand-600 hover:underline"
+        onClick={() => setInvoiceScreen("list")}
+      >
+        <ArrowLeft size={16} />
+        Back to invoices
+      </button>
+      <GenerateInvoice
+        mode={invoiceScreen === "settings" ? "settings" : "invoice"}
+      />
+    </div>
+  ) : (
     <>
-      <BoardToolbar search={q} onSearch={setQ} />
+      <BoardToolbar search={q} onSearch={setQ}>
+        <Button
+          variant="secondary"
+          icon={<Settings size={16} />}
+          onClick={() => setInvoiceScreen("settings")}
+        >
+          Invoice settings
+        </Button>
+        <Button
+          icon={<Plus size={16} />}
+          onClick={() => setInvoiceScreen("create")}
+        >
+          New invoice
+        </Button>
+      </BoardToolbar>
       {downloadError && (
         <p role="alert" className="text-sm text-tone-red">
           {downloadError}
         </p>
       )}
-      <Board
-        rows={searchRows(items, q, (i) => i.number + i.client)}
-        titleHeader="Invoice"
-        title={(i) => `${i.number} · ${i.client}`}
-        columns={[
-          {
-            key: "amount",
-            header: "Total",
-            type: "currency",
-            value: (i) => invoiceTotalAmount(i),
-          },
-          {
-            key: "issued",
-            header: "Issued",
-            type: "date",
-            noOverdue: true,
-            value: (i) => i.issueDate,
-          },
-          {
-            key: "due",
-            header: "Due",
-            type: "date",
-            value: (i) => (i.status === "paid" ? undefined : i.dueDate),
-          },
-          {
-            key: "owner",
-            header: "Owner",
-            type: "person",
-            value: (i) => i.ownerId,
-          },
-          {
-            key: "status",
-            header: "Status",
-            type: "status",
-            options: INVOICE_STATUS,
-            value: (i) => i.status,
-            onChange: (i, v) =>
-              updateInvoiceAndFollowUps(i, { status: v as Invoice["status"] }),
-          },
-          {
-            key: "remind",
-            header: "Reminder",
-            type: "custom",
-            width: 130,
-            render: (i) =>
-              i.status !== "sent" ? null : hasReminder(i) ? (
-                <span className="text-xs text-tone-green">
-                  6-day reminder scheduled
-                </span>
-              ) : (
-                <span className="text-xs text-ink-400">
-                  Scheduling reminder
-                </span>
-              ),
-          },
-          {
-            key: "actions",
-            header: "Actions",
-            type: "custom",
-            width: 280,
-            render: (invoice) => (
-              <div className="flex justify-center gap-1">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<Eye size={14} />}
-                  aria-label={`View invoice ${invoice.number}`}
-                  onClick={() => setViewingInvoice(invoice)}
-                >
-                  View
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<Pencil size={14} />}
-                  aria-label={`Edit invoice ${invoice.number}`}
-                  onClick={() => openEdit(invoice)}
-                >
-                  Edit
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<Download size={14} />}
-                  aria-label={`Download invoice ${invoice.number} as PDF`}
-                  onClick={() => downloadInvoice(invoice)}
-                >
-                  Download
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<Trash2 size={14} />}
-                  className="text-tone-red hover:bg-tone-red/5"
-                  aria-label={`Delete invoice ${invoice.number}`}
-                  onClick={() => setDeletingInvoice(invoice)}
-                >
-                  Delete
-                </Button>
-              </div>
-            ),
-          },
-        ]}
-      />
+      <div className="[&_th:first-child]:sticky [&_th:first-child]:left-0 [&_th:first-child]:z-20 [&_th:first-child]:bg-surface [&_td:first-child]:sticky [&_td:first-child]:left-0 [&_td:first-child]:z-10 [&_td:first-child]:bg-surface [&_th:last-child]:sticky [&_th:last-child]:right-0 [&_th:last-child]:z-20 [&_th:last-child]:bg-surface [&_td:last-child]:sticky [&_td:last-child]:right-0 [&_td:last-child]:z-10 [&_td:last-child]:bg-surface">
+        <Board
+          rows={searchRows(
+            items.filter((invoice) => isFinanceCurrency(invoice.currency)),
+            q,
+            (i) => i.number + i.client,
+          )}
+          titleHeader="Invoice"
+          title={(i) => `${i.number} · ${i.client}`}
+          columns={[
+            {
+              key: "status",
+              header: "Status",
+              type: "custom",
+              width: 82,
+              render: (invoice) => {
+                const status = INVOICE_STATUS.find(
+                  (option) => option.value === invoice.status,
+                );
+                if (invoice.status === "paid" || invoice.status === "void") {
+                  return (
+                    <Badge tone={status?.tone ?? "gray"}>
+                      {status?.label ?? invoice.status}
+                    </Badge>
+                  );
+                }
+
+                return (
+                  <Select
+                    value={invoice.status}
+                    options={INVOICE_STATUS.filter(
+                      ({ value }) =>
+                        value !== "void" &&
+                        (invoice.status === "draft" || value !== "draft"),
+                    ).map(({ value, label }) => ({ value, label }))}
+                    className="px-1 py-1 text-xs"
+                    onChange={(event) =>
+                      setInvoiceStatus(
+                        invoice.id,
+                        event.target.value as Invoice["status"],
+                      )
+                    }
+                  />
+                );
+              },
+            },
+            {
+              key: "amount",
+              header: "Total",
+              type: "currency",
+              width: 82,
+              value: (i) => invoiceTotalAmount(i),
+            },
+            {
+              key: "due",
+              header: "Due",
+              type: "date",
+              width: 88,
+              value: (i) =>
+                i.status === "paid" || i.status === "void"
+                  ? undefined
+                  : i.dueDate,
+            },
+            {
+              key: "issued",
+              header: "Issued",
+              type: "date",
+              width: 88,
+              noOverdue: true,
+              value: (i) => i.issueDate,
+            },
+            {
+              key: "owner",
+              header: "Owner",
+              type: "person",
+              width: 86,
+              value: (i) => i.ownerId,
+            },
+            {
+              key: "remind",
+              header: "Reminder",
+              type: "custom",
+              width: 104,
+              render: (i) =>
+                i.status !== "sent" ? null : hasReminder(i) ? (
+                  <span className="text-xs text-tone-green">
+                    6-day reminder scheduled
+                  </span>
+                ) : (
+                  <span className="text-xs text-ink-400">
+                    Scheduling reminder
+                  </span>
+                ),
+            },
+            {
+              key: "actions",
+              header: "Actions",
+              type: "custom",
+              width: 124,
+              render: (invoice) => {
+                const actions = [
+                  ...(invoice.status === "draft"
+                    ? [{ value: "edit", label: "Edit" }]
+                    : []),
+                  { value: "download", label: "Download PDF" },
+                  ...(invoice.status === "draft"
+                    ? [{ value: "delete", label: "Delete" }]
+                    : []),
+                  ...(invoice.status === "sent" || invoice.status === "overdue"
+                    ? [{ value: "void", label: "Void" }]
+                    : []),
+                ];
+
+                return (
+                  <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<Eye size={14} />}
+                      aria-label={`View invoice ${invoice.number}`}
+                      onClick={() => setViewingInvoice(invoice)}
+                    >
+                      View
+                    </Button>
+                    <Select
+                      aria-label={`More actions for invoice ${invoice.number}`}
+                      value=""
+                      placeholder="⋯"
+                      options={actions}
+                      className="h-8 w-9 appearance-none px-1 py-0 text-center"
+                      onChange={(event) => {
+                        if (!event.target.value) return;
+                        switch (event.target.value) {
+                          case "edit":
+                            openEdit(invoice);
+                            break;
+                          case "download":
+                            downloadInvoice(invoice);
+                            break;
+                          case "delete":
+                            setDeletingInvoice(invoice);
+                            break;
+                          case "void":
+                            setVoidingInvoice(invoice);
+                            break;
+                          default:
+                            throw new Error(
+                              `Unsupported invoice action: ${event.target.value}`,
+                            );
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              },
+            },
+          ]}
+        />
+      </div>
 
       <Modal
         open={viewingInvoice !== null}
@@ -620,6 +703,35 @@ export function Invoices() {
       </Modal>
 
       <Modal
+        open={voidingInvoice !== null}
+        onClose={() => setVoidingInvoice(null)}
+        title="Void invoice?"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setVoidingInvoice(null)}>
+              Cancel
+            </Button>
+            <Button variant="danger" onClick={voidSelectedInvoice}>
+              Void invoice
+            </Button>
+          </>
+        }
+      >
+        {voidingInvoice && (
+          <div className="space-y-2 text-sm text-ink-600">
+            <p>
+              Void <strong>{voidingInvoice.number}</strong> for{" "}
+              <strong>{voidingInvoice.client}</strong>?
+            </p>
+            <p>
+              The invoice and its number will remain in your records. It will be
+              excluded from outstanding totals and active payment reminders.
+            </p>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
         open={editingInvoice !== null && editDraft !== null}
         onClose={closeEdit}
         title={
@@ -647,10 +759,9 @@ export function Invoices() {
               <Field label="Status">
                 <Select
                   value={editDraft.status}
-                  options={INVOICE_STATUS.map(({ value, label }) => ({
-                    value,
-                    label,
-                  }))}
+                  options={INVOICE_STATUS.filter(
+                    ({ value }) => value !== "void",
+                  ).map(({ value, label }) => ({ value, label }))}
                   onChange={(event) =>
                     setEditDraft((current) =>
                       current
@@ -758,7 +869,6 @@ export function Invoices() {
                   options={[
                     { value: "GBP", label: "GBP - British pound" },
                     { value: "INR", label: "INR - Indian rupee" },
-                    { value: "USD", label: "USD - US dollar" },
                   ]}
                   onChange={(event) =>
                     setEditDraft((current) => {
