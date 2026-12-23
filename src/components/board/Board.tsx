@@ -153,7 +153,7 @@ function BoardGroupTable<T extends { id: string }>({
         </button>
       )}
       {open && (
-        <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+        <div className="overflow-x-auto rounded-lg border border-line-subtle bg-surface">
           <table
             className="w-full table-fixed border-collapse text-sm"
             style={{
@@ -162,7 +162,7 @@ function BoardGroupTable<T extends { id: string }>({
             }}
           >
             <thead>
-              <tr className="border-b border-line text-left text-xs font-medium text-ink-500">
+              <tr className="border-b border-line-subtle bg-canvas/60 text-left text-xs font-medium text-ink-500">
                 <th className={cn('border-l-4 px-3 py-2 font-medium', TONE_BORDER[group.tone])}>
                   {titleHeader}
                 </th>

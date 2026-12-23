@@ -24,13 +24,13 @@ export function BoardToolbar({
           {newLabel}
         </Button>
       )}
-      <div className="relative">
+      <div className="relative order-first w-full sm:order-none sm:w-auto">
         <Search size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
         <input
           value={search}
           onChange={(e) => onSearch(e.target.value)}
           placeholder="Search"
-          className="h-9 w-56 rounded-md border border-line bg-surface pl-8 pr-3 text-sm outline-none focus:border-brand-500"
+          className="h-9 w-full rounded-md border border-line-subtle bg-surface pl-8 pr-3 text-sm outline-none placeholder:text-ink-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 sm:w-56"
         />
       </div>
       <div className="ml-auto flex items-center gap-2">{children}</div>
