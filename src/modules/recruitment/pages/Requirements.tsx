@@ -43,6 +43,8 @@ const displayValue = (value: unknown) => {
   return !text || text === 'undefined' || text === 'null' ? '-' : text
 }
 
+const mutedEmpty = (value: unknown) => displayValue(value) === '-' ? 'text-ink-400' : ''
+
 const draftFrom = (item?: Requirement): Draft => ({
   title: item?.title ?? '',
   description: item?.description ?? '',
@@ -180,14 +182,103 @@ export function Requirements() {
   return (
     <>
       <style>{`
-        .recruitment-requirements-table table { table-layout: fixed; }
-        @media (min-width: 1100px) {
-          .recruitment-requirements-table { overflow-x: hidden; }
-          .recruitment-requirements-table .requirements-role,
-          .recruitment-requirements-table .requirements-actions { position: static !important; }
+        .recruitment-requirements-table {
+          max-width: 100%;
+          min-width: 0;
+          max-height: 70vh;
+          overflow-x: scroll;
+          overflow-y: auto;
+          scrollbar-gutter: stable;
+          scrollbar-width: auto;
         }
-        @media (max-width: 1099px) {
-          .recruitment-requirements-table table { min-width: 1600px; }
+        .recruitment-requirements-table table {
+          table-layout: auto;
+          border-collapse: separate;
+          border-spacing: 0;
+          min-width: 2630px;
+        }
+        .recruitment-requirements-table th,
+        .recruitment-requirements-table td {
+          box-sizing: border-box;
+          border-left: 1px solid var(--color-line);
+          vertical-align: middle;
+        }
+        .recruitment-requirements-table th {
+          position: sticky;
+          top: 0;
+          z-index: 30;
+          height: 56px;
+          padding: 12px 16px;
+          background: var(--color-canvas);
+          font-size: 12px;
+          font-weight: 600;
+          line-height: 16px;
+          text-align: left;
+          white-space: nowrap;
+        }
+        .recruitment-requirements-table td {
+          height: 56px;
+          min-height: 56px;
+          padding: 12px 16px;
+          background: var(--color-surface);
+          font-size: 14px;
+          font-weight: 400;
+          line-height: 20px;
+          text-align: left;
+        }
+        .recruitment-requirements-table tbody tr:hover td {
+          background: var(--color-canvas);
+        }
+        .recruitment-requirements-table tbody tr:hover .requirements-role,
+        .recruitment-requirements-table tbody tr:hover .requirements-actions {
+          background: var(--color-canvas);
+        }
+        .recruitment-requirements-table tbody tr:not(:last-child) td {
+          border-bottom: 1px solid var(--color-line);
+        }
+        .recruitment-requirements-table .requirements-role {
+          position: sticky;
+          left: 0;
+          z-index: 20;
+          box-shadow: 1px 0 0 var(--color-line);
+        }
+        .recruitment-requirements-table thead .requirements-role {
+          z-index: 50;
+        }
+        .recruitment-requirements-table .requirements-actions {
+          position: sticky;
+          right: 0;
+          z-index: 20;
+          box-shadow: -1px 0 0 var(--color-line);
+        }
+        .recruitment-requirements-table thead .requirements-actions {
+          z-index: 50;
+        }
+        .recruitment-requirements-table .requirements-nowrap {
+          white-space: nowrap;
+        }
+        .recruitment-requirements-table .requirements-wrap {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+        .recruitment-requirements-table .requirements-number {
+          text-align: right;
+        }
+        .recruitment-requirements-table .requirements-role-title {
+          font-size: 14px;
+          font-weight: 600;
+          line-height: 20px;
+        }
+        .recruitment-requirements-table .requirements-role-id {
+          font-size: 12px;
+          font-weight: 400;
+          line-height: 16px;
+        }
+        .recruitment-requirements-table .requirements-pill {
+          height: 24px;
+          display: inline-flex;
+          align-items: center;
+          white-space: nowrap;
         }
       `}</style>
       {notice && <p className="mb-3 text-sm text-tone-green" role="status">{notice}</p>}
@@ -196,25 +287,44 @@ export function Requirements() {
         const groupItems = searched.filter((item) => item.stage === group.value)
         return (
           <section key={group.value} className="mb-6">
-            <h2 className="mb-3 text-base font-semibold text-ink-900">{group.label}</h2>
+            <h2 className="mb-3 text-base font-semibold text-ink-900">{group.label} ({groupItems.length})</h2>
             {groupItems.length === 0 ? (
               <p className="text-sm text-ink-400">No requirements.</p>
             ) : (
-              <div className="recruitment-requirements-table overflow-x-auto rounded-lg border border-line">
-                <table className="w-full table-fixed border-collapse text-[12px]">
+              <div className="recruitment-requirements-table w-full rounded-lg border border-line bg-surface">
+                <table className="w-full">
+                  <colgroup>
+                    <col style={{ width: 240, minWidth: 240 }} />
+                    <col style={{ width: 100, minWidth: 100 }} />
+                    <col style={{ width: 150, minWidth: 150 }} />
+                    <col style={{ width: 170, minWidth: 170 }} />
+                    <col style={{ width: 130, minWidth: 130 }} />
+                    <col style={{ width: 130, minWidth: 130 }} />
+                    <col style={{ width: 120, minWidth: 120 }} />
+                    <col style={{ width: 160, minWidth: 160 }} />
+                    <col style={{ width: 110, minWidth: 110 }} />
+                    <col style={{ width: 150, minWidth: 150 }} />
+                    <col style={{ width: 100, minWidth: 100 }} />
+                    <col style={{ width: 130, minWidth: 130 }} />
+                    <col style={{ width: 130, minWidth: 130 }} />
+                    <col style={{ width: 150, minWidth: 150 }} />
+                    <col style={{ width: 140, minWidth: 140 }} />
+                    <col style={{ width: 120, minWidth: 120 }} />
+                    <col style={{ width: 110, minWidth: 110 }} />
+                    <col style={{ width: 90, minWidth: 90 }} />
+                  </colgroup>
                   <thead>
-                    <tr className="border-b border-line text-left text-[11px] font-medium text-ink-500">
+                    <tr className="text-ink-500">
                       {[
-                        ['Role', '13'], ['Geo', '3'], ['SPOC', '4'], ['Client Name', '9'],
-                        ['Role Open Date', '6'], ['Role Closed Date', '6'], ['Priority Level', '4'],
-                        ['Account Manager', '9'], ['Day Rate', '6'], ['Currency Conversion Rate', '6'],
-                        ['VAT/GST', '3'], ['Location', '5'], ['Mode of Work', '4'], ['Employment Type', '5'],
-                        ['Contract Duration', '5'], ['Number of Positions', '3'], ['Stage', '3'], ['Actions', '6'],
-                      ].map(([label, width], index) => (
+                        'Role', 'Geo', 'SPOC', 'Client Name',
+                        'Role Open Date', 'Role Closed Date', 'Priority Level',
+                        'Account Manager', 'Day Rate', 'Currency Conversion Rate',
+                        'VAT/GST', 'Location', 'Mode of Work', 'Employment Type',
+                        'Contract Duration', 'Number of Positions', 'Stage', 'Actions',
+                      ].map((label, index) => (
                         <th
                           key={label}
-                          className={`border-l border-line px-1.5 py-2 text-center align-middle font-medium ${index === 0 ? 'requirements-role sticky left-0 z-20 bg-surface' : ''} ${index === 17 ? 'requirements-actions sticky right-0 z-20 bg-surface' : ''}`}
-                          style={{ width: `${width}%` }}
+                          className={`${index === 0 ? 'requirements-role' : ''} ${index === 17 ? 'requirements-actions' : ''} ${[8, 9, 10, 15].includes(index) ? 'requirements-number' : ''}`}
                         >
                           {label}
                         </th>
@@ -223,31 +333,31 @@ export function Requirements() {
                   </thead>
                   <tbody>
                     {groupItems.map((item) => (
-                      <tr key={item.id} className="border-b border-line last:border-0">
-                        <td className="requirements-role sticky left-0 z-10 border-l border-line bg-surface px-1.5 py-1.5 text-ink-900">
-                          <div className="break-words font-medium">{displayValue(item.title)}</div>
-                          <div className="break-words text-[11px] text-ink-500">{displayValue(item.roleId)}</div>
+                      <tr key={item.id}>
+                        <td className="requirements-role requirements-wrap text-ink-900">
+                          <div className="requirements-role-title requirements-wrap">{displayValue(item.title)}</div>
+                          <div className="requirements-role-id requirements-wrap text-ink-500">{displayValue(item.roleId)}</div>
                         </td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.geo)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.spoc)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.clientName || item.client)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{item.roleOpenDate ? formatDate(item.roleOpenDate) : '-'}</td>
-                        <td className={`border-l border-line px-1.5 py-1.5 text-center break-words ${isOverdue(item) ? 'text-tone-red' : ''}`}>
+                        <td className={`requirements-nowrap ${mutedEmpty(item.geo)}`}>{displayValue(item.geo)}</td>
+                        <td className={`requirements-wrap ${mutedEmpty(item.spoc)}`}>{displayValue(item.spoc)}</td>
+                        <td className={`requirements-wrap ${mutedEmpty(item.clientName || item.client)}`}>{displayValue(item.clientName || item.client)}</td>
+                        <td className={`requirements-nowrap ${mutedEmpty(item.roleOpenDate)}`}>{item.roleOpenDate ? formatDate(item.roleOpenDate) : '-'}</td>
+                        <td className={`requirements-nowrap ${mutedEmpty(item.roleClosedDate)} ${isOverdue(item) ? 'text-tone-red' : ''}`}>
                           {item.roleClosedDate ? formatDate(item.roleClosedDate) : '-'}
                           {isOverdue(item) && <div><Badge tone="red">Overdue</Badge></div>}
                         </td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center"><Badge tone={priorityTone(item.priorityLevel)}>{displayValue(item.priorityLevel)}</Badge></td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.accountManager)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{dayRateValue(item)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.currencyConversionRate)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.vatGst)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.location)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.modeOfWork)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.employmentType)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.contractDuration)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{item.numberOfPositions == null ? '-' : String(item.numberOfPositions)}</td>
-                        <td className="border-l border-line px-1.5 py-1.5 text-center"><Badge tone={stageTone(item.stage)}>{displayValue(item.stage)}</Badge></td>
-                        <td className="requirements-actions sticky right-0 z-10 border-l border-line bg-surface px-1 py-1.5 text-center">
+                        <td className="requirements-nowrap"><span className="requirements-pill"><Badge tone={priorityTone(item.priorityLevel)}>{displayValue(item.priorityLevel)}</Badge></span></td>
+                        <td className={`requirements-wrap ${mutedEmpty(item.accountManager)}`}>{displayValue(item.accountManager)}</td>
+                        <td className={`requirements-nowrap requirements-number ${mutedEmpty(dayRateValue(item) === '-' ? '-' : item.dayRate)}`}>{dayRateValue(item)}</td>
+                        <td className={`requirements-nowrap requirements-number ${mutedEmpty(item.currencyConversionRate)}`}>{displayValue(item.currencyConversionRate)}</td>
+                        <td className={`requirements-nowrap requirements-number ${mutedEmpty(item.vatGst)}`}>{displayValue(item.vatGst)}</td>
+                        <td className={`requirements-wrap ${mutedEmpty(item.location)}`}>{displayValue(item.location)}</td>
+                        <td className={`requirements-nowrap ${mutedEmpty(item.modeOfWork)}`}>{displayValue(item.modeOfWork)}</td>
+                        <td className={`requirements-nowrap ${mutedEmpty(item.employmentType)}`}>{displayValue(item.employmentType)}</td>
+                        <td className={`requirements-nowrap ${mutedEmpty(item.contractDuration)}`}>{displayValue(item.contractDuration)}</td>
+                        <td className={`requirements-nowrap requirements-number ${item.numberOfPositions == null ? 'text-ink-400' : ''}`}>{item.numberOfPositions == null ? '-' : String(item.numberOfPositions)}</td>
+                        <td className="requirements-nowrap"><span className="requirements-pill"><Badge tone={stageTone(item.stage)}>{displayValue(item.stage)}</Badge></span></td>
+                        <td className="requirements-actions">
                           {canManageRecruitmentRecord(me, item.recruiterId) && (
                             <Button size="sm" variant="secondary" onClick={() => openModal(item)}>Edit</Button>
                           )}
