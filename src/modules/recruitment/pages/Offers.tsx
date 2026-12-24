@@ -291,7 +291,7 @@ export function Offers() {
       ...offer,
       candidateName: candidate?.name ?? deletedRecordLabel(offer.candidateId),
       requirementTitle: requirement?.title ?? deletedRecordLabel(offer.requirementId),
-      clientName: client?.companyName ?? deletedRecordLabel(offer.clientId),
+      clientName: client?.companyName ?? requirement?.clientName ?? requirement?.client ?? '—',
     }
   })
 
@@ -447,7 +447,7 @@ export function Offers() {
           {selectedSubmission && (
             <>
               <Field label="Candidate"><Input readOnly value={selectedCandidate?.name ?? deletedRecordLabel(selectedSubmission.candidateId)} /></Field>
-              <Field label="Client"><Input readOnly value={selectedClient?.companyName ?? deletedRecordLabel(selectedSubmission.clientId)} /></Field>
+              <Field label="Client"><Input readOnly value={selectedClient?.companyName ?? selectedRequirement?.clientName ?? selectedRequirement?.client ?? '—'} /></Field>
               <Field label="Requirement" className="col-span-2"><Input readOnly value={selectedRequirement?.title ?? deletedRecordLabel(selectedSubmission.requirementId)} /></Field>
             </>
           )}

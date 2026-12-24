@@ -86,7 +86,7 @@ export function Reports() {
     return parsed.getMonth() === now.getMonth() && parsed.getFullYear() === now.getFullYear()
   }
 
-  const openRequirements = scopedRequirements.filter((item) => item.stage !== 'closed').length
+  const openRequirements = scopedRequirements.filter((item) => item.stage !== 'Closed').length
   const submissionsThisMonth = scopedSubmissions.filter((item) => inCurrentMonth(item.submittedOn)).length
   const interviewsThisMonth = scopedInterviews.filter((item) => inCurrentMonth(item.scheduledAt)).length
   const offersMadeThisPeriod = scopedOffers.filter((item) => inCurrentMonth(item.offerDate)).length
@@ -144,7 +144,7 @@ export function Reports() {
     : 0
 
   const aging = scopedRequirements.filter((requirement) =>
-    requirement.stage !== 'closed'
+    requirement.stage !== 'Closed'
     && (now.getTime() - new Date(requirement.createdAt).getTime()) / 86400000 > 30,
   )
 

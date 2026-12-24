@@ -59,7 +59,7 @@ export default defineModule({
     hr_admin: ['recruitment.view', 'recruitment.salary.view', 'recruitment.offer_letter.view', 'recruitment.client.confidential.view', 'recruitment.candidate_document.view'],
   },
   HomeWidget: () => {
-    const open = useRequirements((s) => s.items).filter((r) => r.stage !== 'closed')
+    const open = useRequirements((s) => s.items).filter((r) => r.stage !== 'Closed')
     return (
       <p className="text-sm text-ink-500">
         <span className="text-2xl font-semibold text-ink-900">{open.length}</span> open requirements

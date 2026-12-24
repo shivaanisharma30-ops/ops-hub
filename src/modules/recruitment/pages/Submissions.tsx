@@ -154,7 +154,7 @@ function SubmissionModal({
           <Field label="Client" className="col-span-2">
             <input
               className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink-700"
-              value={getClientById(requirement.clientId)?.companyName ?? deletedRecordLabel(requirement.clientId)}
+              value={getClientById(requirement.clientId)?.companyName ?? requirement.clientName ?? requirement.client ?? '—'}
               readOnly
             />
           </Field>
@@ -218,8 +218,9 @@ export function Submissions() {
     candidateName: getCandidateById(submission.candidateId)?.name ?? deletedRecordLabel(submission.candidateId),
     requirementTitle: getRequirementById(submission.requirementId)?.title ?? deletedRecordLabel(submission.requirementId),
     clientName: getClientById(submission.clientId)?.companyName
+      ?? getRequirementById(submission.requirementId)?.clientName
       ?? getRequirementById(submission.requirementId)?.client
-      ?? deletedRecordLabel(submission.clientId),
+      ?? '—',
   }))
 
   const save = (draft: SubmissionDraft) => {
@@ -252,7 +253,7 @@ export function Submissions() {
     addSubmission({
       candidateId: draft.candidateId,
       requirementId: draft.requirementId,
-      clientId: requirement.clientId,
+      clientId: requirement.clientId ?? '',
       recruiterId: draft.recruiterId,
       submittedOn: draft.submittedOn,
       status: draft.status,

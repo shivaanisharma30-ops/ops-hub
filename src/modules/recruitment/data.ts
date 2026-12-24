@@ -1,8 +1,8 @@
-import type { Entity, Priority, StatusOption } from '@/core/types'
+import type { Entity, StatusOption } from '@/core/types'
 import { createCollection, seedItem } from '@/core/store/createCollection'
 import { daysFromToday } from '@/core/utils'
 
-const RECRUITMENT_DATA_VERSION = 2
+const RECRUITMENT_DATA_VERSION = 3
 const RECRUITMENT_DATA_VERSION_KEY = 'opshub:recruitment.dataVersion'
 const RECRUITMENT_MIGRATION_KEY = 'opshub:recruitment.migration.v1'
 const RECRUITMENT_STORAGE_KEYS = [
@@ -50,11 +50,29 @@ migrateRecruitmentStorage()
 export interface Requirement extends Entity {
   title: string // role, e.g. "Senior Data Engineer"
   client: string
-  clientId: string
+  clientId?: string
+  roleId: string
+  geo?: 'Onshore' | 'Offshore'
+  spoc?: string
+  clientName: string
+  roleOpenDate: string
+  roleClosedDate?: string
+  priorityLevel: 'Medium' | 'High' | 'Critical'
+  accountManager?: string
+  dayRate?: number
+  currencyConversionRate?: number
+  vatGst?: number
+  location?: string
+  modeOfWork?: 'Onsite' | 'Hybrid' | 'Remote'
+  employmentType?: 'Permanent' | 'Contract' | 'Intern'
+  contractDuration?: string
+  numberOfPositions: number
+  stage: 'Open' | 'Closed' | 'Hold'
   recruiterId: string
   openings: number
-  stage: 'open' | 'sourcing' | 'interviewing' | 'offer' | 'closed' | 'on_hold'
-  priority: Priority
+  /** @deprecated Use priorityLevel. */
+  priority?: 'low' | 'medium' | 'high' | 'critical' | 'urgent'
+  /** @deprecated Use roleOpenDate and roleClosedDate. */
   targetDate: string
 }
 
@@ -170,12 +188,9 @@ export const snapshotCandidate = (candidate: Candidate): CandidateSnapshot => ({
 })
 
 export const REQUIREMENT_STAGES: StatusOption[] = [
-  { value: 'open', label: 'Open', tone: 'gray' },
-  { value: 'sourcing', label: 'Sourcing', tone: 'orange' },
-  { value: 'interviewing', label: 'Interviewing', tone: 'blue' },
-  { value: 'offer', label: 'Offer stage', tone: 'purple' },
-  { value: 'closed', label: 'Closed', tone: 'green' },
-  { value: 'on_hold', label: 'On hold', tone: 'red' },
+  { value: 'Open', label: 'Open', tone: 'gray' },
+  { value: 'Closed', label: 'Closed', tone: 'green' },
+  { value: 'Hold', label: 'Hold', tone: 'red' },
 ]
 
 export const CANDIDATE_STAGES: StatusOption[] = [
@@ -307,9 +322,25 @@ const requirementSeeds = [
     title: 'Senior Data Engineer',
     client: 'Acme Bank',
     clientId: clientSeeds[0].id,
+    clientName: 'Acme Bank',
+    roleId: 'REQ-DE-001',
+    geo: 'Onshore',
+    spoc: 'Priya Nair',
+    roleOpenDate: daysFromToday(-18),
+    roleClosedDate: '',
+    priorityLevel: 'High',
+    accountManager: 'Jagdish',
+    dayRate: 650,
+    currencyConversionRate: 83,
+    vatGst: 18,
+    location: 'Mumbai',
+    modeOfWork: 'Hybrid',
+    employmentType: 'Contract',
+    contractDuration: '12 months',
+    numberOfPositions: 2,
     recruiterId: 'u-jagdish',
     openings: 2,
-    stage: 'interviewing',
+    stage: 'Open',
     priority: 'high',
     targetDate: daysFromToday(21),
   }),
@@ -317,9 +348,25 @@ const requirementSeeds = [
     title: 'ML Engineer (GenAI)',
     client: 'Beta Insurance',
     clientId: clientSeeds[1].id,
+    clientName: 'Beta Insurance',
+    roleId: 'REQ-ML-002',
+    geo: 'Offshore',
+    spoc: 'Rohan Iyer',
+    roleOpenDate: daysFromToday(-12),
+    roleClosedDate: '',
+    priorityLevel: 'Critical',
+    accountManager: 'Soundarya',
+    dayRate: 720,
+    currencyConversionRate: 83,
+    vatGst: 18,
+    location: 'Pune',
+    modeOfWork: 'Remote',
+    employmentType: 'Contract',
+    contractDuration: '9 months',
+    numberOfPositions: 1,
     recruiterId: 'u-soundarya',
     openings: 1,
-    stage: 'sourcing',
+    stage: 'Open',
     priority: 'critical',
     targetDate: daysFromToday(14),
   }),
@@ -327,9 +374,25 @@ const requirementSeeds = [
     title: 'Business Analyst',
     client: 'Gamma Capital',
     clientId: clientSeeds[2].id,
+    clientName: 'Gamma Capital',
+    roleId: 'REQ-BA-003',
+    geo: 'Onshore',
+    spoc: 'Anita Desai',
+    roleOpenDate: daysFromToday(-30),
+    roleClosedDate: '',
+    priorityLevel: 'Medium',
+    accountManager: 'Jagdish',
+    dayRate: 500,
+    currencyConversionRate: 83,
+    vatGst: 18,
+    location: 'Bengaluru',
+    modeOfWork: 'Onsite',
+    employmentType: 'Permanent',
+    contractDuration: '',
+    numberOfPositions: 3,
     recruiterId: 'u-jagdish',
     openings: 3,
-    stage: 'open',
+    stage: 'Open',
     priority: 'medium',
     targetDate: daysFromToday(40),
   }),
@@ -376,7 +439,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[0].id,
     requirementId: requirementSeeds[0].id,
-    clientId: requirementSeeds[0].clientId,
+    clientId: requirementSeeds[0].clientId ?? '',
     recruiterId: 'u-soundarya',
     submittedOn: daysFromToday(-12),
     status: 'interview_scheduled',
@@ -386,7 +449,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[1].id,
     requirementId: requirementSeeds[0].id,
-    clientId: requirementSeeds[0].clientId,
+    clientId: requirementSeeds[0].clientId ?? '',
     recruiterId: 'u-jagdish',
     submittedOn: daysFromToday(-9),
     status: 'client_review',
@@ -396,7 +459,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[2].id,
     requirementId: requirementSeeds[1].id,
-    clientId: requirementSeeds[1].clientId,
+    clientId: requirementSeeds[1].clientId ?? '',
     recruiterId: 'u-soundarya',
     submittedOn: daysFromToday(-7),
     status: 'shortlisted',
@@ -406,7 +469,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[0].id,
     requirementId: requirementSeeds[1].id,
-    clientId: requirementSeeds[1].clientId,
+    clientId: requirementSeeds[1].clientId ?? '',
     recruiterId: 'u-soundarya',
     submittedOn: daysFromToday(-5),
     status: 'on_hold',
@@ -416,7 +479,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[1].id,
     requirementId: requirementSeeds[2].id,
-    clientId: requirementSeeds[2].clientId,
+    clientId: requirementSeeds[2].clientId ?? '',
     recruiterId: 'u-jagdish',
     submittedOn: daysFromToday(-4),
     status: 'rejected',
@@ -426,7 +489,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[2].id,
     requirementId: requirementSeeds[2].id,
-    clientId: requirementSeeds[2].clientId,
+    clientId: requirementSeeds[2].clientId ?? '',
     recruiterId: 'u-soundarya',
     submittedOn: daysFromToday(-2),
     status: 'submitted',
@@ -517,7 +580,7 @@ export const useOffers = createCollection<Offer>('recruitment.offers', [
     submissionId: submissionSeeds[0].id,
     candidateId: candidateSeeds[0].id,
     requirementId: requirementSeeds[0].id,
-    clientId: requirementSeeds[0].clientId,
+    clientId: requirementSeeds[0].clientId ?? '',
     recruiterId: 'u-soundarya',
     offerDate: daysFromToday(-8),
     offeredCtc: 26,
@@ -531,7 +594,7 @@ export const useOffers = createCollection<Offer>('recruitment.offers', [
     submissionId: submissionSeeds[1].id,
     candidateId: candidateSeeds[1].id,
     requirementId: requirementSeeds[0].id,
-    clientId: requirementSeeds[0].clientId,
+    clientId: requirementSeeds[0].clientId ?? '',
     recruiterId: 'u-jagdish',
     offerDate: daysFromToday(-3),
     offeredCtc: 22,
@@ -545,7 +608,7 @@ export const useOffers = createCollection<Offer>('recruitment.offers', [
     submissionId: submissionSeeds[2].id,
     candidateId: candidateSeeds[2].id,
     requirementId: requirementSeeds[1].id,
-    clientId: requirementSeeds[1].clientId,
+    clientId: requirementSeeds[1].clientId ?? '',
     recruiterId: 'u-soundarya',
     offerDate: daysFromToday(-18),
     offeredCtc: 18,
@@ -559,7 +622,7 @@ export const useOffers = createCollection<Offer>('recruitment.offers', [
     submissionId: submissionSeeds[3].id,
     candidateId: candidateSeeds[0].id,
     requirementId: requirementSeeds[1].id,
-    clientId: requirementSeeds[1].clientId,
+    clientId: requirementSeeds[1].clientId ?? '',
     recruiterId: 'u-soundarya',
     offerDate: daysFromToday(-25),
     offeredCtc: 27,
@@ -573,7 +636,7 @@ export const useOffers = createCollection<Offer>('recruitment.offers', [
     submissionId: submissionSeeds[5].id,
     candidateId: candidateSeeds[2].id,
     requirementId: requirementSeeds[2].id,
-    clientId: requirementSeeds[2].clientId,
+    clientId: requirementSeeds[2].clientId ?? '',
     recruiterId: 'u-soundarya',
     offerDate: daysFromToday(-1),
     offeredCtc: 17,
@@ -668,11 +731,50 @@ const reconcileRecruitmentLinks = () => {
         const requirementTitles = new Set(seedRequirements.map((item) => item.title))
         const keptCandidates = oldCandidates.filter((item) => !candidateNames.has(item.name))
         const keptClients = oldClients.filter((item) => !clientNames.has(item.companyName))
-        const keptRequirements = oldRequirements.filter((item) => !requirementTitles.has(item.title))
+        const convertRequirement = (item: Requirement, index: number): Requirement => {
+          const oldStage = String((item as unknown as { status?: string }).status ?? item.stage ?? 'open').toLowerCase()
+          const stage: Requirement['stage'] =
+            oldStage === 'closed' || oldStage === 'filled' ? 'Closed'
+              : oldStage === 'on_hold' || oldStage === 'hold' ? 'Hold'
+                : 'Open'
+          const oldPriority = String((item as unknown as { priority?: string }).priority ?? item.priorityLevel ?? 'medium').toLowerCase()
+          const priorityLevel: Requirement['priorityLevel'] =
+            oldPriority === 'urgent' || oldPriority === 'critical' ? 'Critical'
+              : oldPriority === 'high' ? 'High'
+                : 'Medium'
+          const roleId = item.roleId || `REQ-MIG-${String(index + 1).padStart(3, '0')}`
+          const clientName = item.clientName || item.client || ''
+          const numberOfPositions = item.numberOfPositions ?? (item as unknown as { openings?: number }).openings ?? 1
+          return {
+            ...item,
+            roleId,
+            clientName,
+            roleOpenDate: item.roleOpenDate || item.targetDate || new Date().toISOString().slice(0, 10),
+            roleClosedDate: item.roleClosedDate || '',
+            priorityLevel,
+            location: item.location,
+            numberOfPositions,
+            stage,
+            openings: Number(numberOfPositions),
+          }
+        }
+        const keptRequirements = oldRequirements
+          .filter((item) => !requirementTitles.has(item.title))
+          .map(convertRequirement)
+        const migratedRoleIds = new Set(keptRequirements.map((item) => item.roleId))
+        keptRequirements.forEach((item, index) => {
+          if (Array.from(migratedRoleIds).filter((roleId) => roleId === item.roleId).length > 1) {
+            item.roleId = `${item.roleId}-${index + 1}`
+          }
+        })
 
         const rebuiltCandidates = [...seedCandidates, ...keptCandidates]
         const rebuiltClients = [...seedClients, ...keptClients]
-        const rebuiltRequirements = [...seedRequirements, ...keptRequirements]
+        const rebuiltRequirements = [
+          ...seedRequirements.map((item) => ({ ...item, clientName: item.clientName || item.client })),
+          ...keptRequirements.filter((item) =>
+            !item.clientId || rebuiltClients.some((client) => String(client.id) === String(item.clientId))),
+        ]
         useCandidates.setState({ items: rebuiltCandidates })
         useClients.setState({ items: rebuiltClients })
         useRequirements.setState({ items: rebuiltRequirements })
@@ -715,11 +817,12 @@ const reconcileRecruitmentLinks = () => {
   }
 
   const unresolved =
-    requirements.some((item) => !clients.some((client) => String(client.id) === String(item.clientId)))
+    requirements.some((item) =>
+      Boolean(item.clientId) && !clients.some((client) => String(client.id) === String(item.clientId)))
     || submissions.some((item) =>
       !candidates.some((candidate) => String(candidate.id) === String(item.candidateId))
       || !requirements.some((requirement) => String(requirement.id) === String(item.requirementId))
-      || !clients.some((client) => String(client.id) === String(item.clientId)))
+      || (Boolean(item.clientId) && !clients.some((client) => String(client.id) === String(item.clientId))))
     || interviews.some((item) => !submissions.some((submission) => String(submission.id) === String(item.submissionId)))
     || offers.some((item) =>
       !submissions.some((submission) => String(submission.id) === String(item.submissionId))
@@ -737,7 +840,7 @@ const reconcileRecruitmentLinks = () => {
     ...seedRequirements,
     ...requirements.filter((item) =>
       !seedIds(seedRequirements).has(String(item.id))
-      && rebuiltClients.some((client) => String(client.id) === String(item.clientId))),
+      && (!item.clientId || rebuiltClients.some((client) => String(client.id) === String(item.clientId)))),
   ]
   useCandidates.setState({ items: rebuiltCandidates })
   useClients.setState({ items: rebuiltClients })

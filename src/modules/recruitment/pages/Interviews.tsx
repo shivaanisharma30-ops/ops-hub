@@ -211,7 +211,7 @@ export function Interviews() {
     return {
       ...interview,
       candidateName: candidate?.name ?? deletedRecordLabel(submission?.candidateId),
-      clientName: client?.companyName ?? deletedRecordLabel(submission?.clientId),
+      clientName: client?.companyName ?? requirement?.clientName ?? requirement?.client ?? '—',
       requirementTitle: requirement?.title ?? deletedRecordLabel(submission?.requirementId),
       interviewerText: interview.interviewers.map((interviewer) => userById(interviewer)?.name ?? interviewer).join(', '),
     }
@@ -326,7 +326,7 @@ export function Interviews() {
           {selectedSubmission && (
             <>
               <Field label="Candidate"><Input readOnly value={selectedCandidate?.name ?? deletedRecordLabel(selectedSubmission.candidateId)} /></Field>
-              <Field label="Client"><Input readOnly value={selectedClient?.companyName ?? deletedRecordLabel(selectedSubmission.clientId)} /></Field>
+              <Field label="Client"><Input readOnly value={selectedClient?.companyName ?? selectedRequirement?.clientName ?? selectedRequirement?.client ?? '—'} /></Field>
               <Field label="Requirement" className="col-span-2"><Input readOnly value={selectedRequirement?.title ?? deletedRecordLabel(selectedSubmission.requirementId)} /></Field>
             </>
           )}
