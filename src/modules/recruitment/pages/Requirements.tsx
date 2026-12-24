@@ -1,20 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Board, BoardToolbar, Button, Field, Input, Modal, Select, searchRows } from '@/components/ui'
-import { Can } from '@/core/auth/Can'
-import { useCan } from '@/core/auth/authStore'
+import { useMemo, useState } from 'react'
+import { Badge, BoardToolbar, Button, Card, Field, Input, Modal, Select, searchRows } from '@/components/ui'
 import { useCurrentUser } from '@/core/auth/authStore'
 import { USERS } from '@/core/auth/users'
+import { formatDate, formatMoney } from '@/core/utils'
 import {
   REQUIREMENT_STAGES,
-  useClients,
   useRequirements,
-  useSubmissions,
   type Requirement,
 } from '@/modules/recruitment/data'
-import { canManageRecruitmentRecord, ConfirmDeleteModal } from '@/modules/recruitment/RecruitmentCrud'
+import { canManageRecruitmentRecord } from '@/modules/recruitment/RecruitmentCrud'
 
 type Draft = {
   title: string
+  description: string
   roleId: string
   geo: string
   spoc: string
@@ -25,6 +23,7 @@ type Draft = {
   priorityLevel: Requirement['priorityLevel'] | ''
   accountManager: string
   dayRate: string
+  dayRateCurrency: string
   currencyConversionRate: string
   vatGst: string
   location: string
@@ -38,8 +37,15 @@ type Draft = {
 
 const today = () => new Date().toISOString().slice(0, 10)
 
+const displayValue = (value: unknown) => {
+  if (value == null) return '-'
+  const text = String(value).trim()
+  return !text || text === 'undefined' || text === 'null' ? '-' : text
+}
+
 const draftFrom = (item?: Requirement): Draft => ({
   title: item?.title ?? '',
+  description: item?.description ?? '',
   roleId: item?.roleId ?? '',
   geo: item?.geo ?? '',
   spoc: item?.spoc ?? '',
@@ -50,6 +56,7 @@ const draftFrom = (item?: Requirement): Draft => ({
   priorityLevel: item?.priorityLevel ?? 'Medium',
   accountManager: item?.accountManager ?? '',
   dayRate: item?.dayRate == null ? '' : String(item.dayRate),
+  dayRateCurrency: item?.dayRateCurrency ?? 'GBP',
   currencyConversionRate: item?.currencyConversionRate == null ? '' : String(item.currencyConversionRate),
   vatGst: item?.vatGst == null ? '' : String(item.vatGst),
   location: item?.location ?? '',
@@ -63,24 +70,33 @@ const draftFrom = (item?: Requirement): Draft => ({
 
 const numeric = (value: string) => value === '' || /^-?(?:\d+|\d*\.\d+)$/.test(value.trim())
 
+const dayRateValue = (item: Requirement) => {
+  if (item.dayRate == null) return '-'
+  const currency = displayValue(item.dayRateCurrency)
+  if (currency === '-') return String(item.dayRate)
+  try {
+    return formatMoney(item.dayRate, currency)
+  } catch {
+    return `${currency} ${item.dayRate}`
+  }
+}
+
+const priorityTone = (priority: Requirement['priorityLevel']) =>
+  priority === 'Critical' ? 'red' : priority === 'High' ? 'orange' : 'blue'
+
+const stageTone = (stage: Requirement['stage']) =>
+  stage === 'Closed' ? 'green' : stage === 'Hold' ? 'red' : 'gray'
+
 export function Requirements() {
   const items = useRequirements((state) => state.items)
-  const { update, add, remove } = useRequirements.getState()
-  const clients = useClients((state) => state.items)
-  const submissions = useSubmissions((state) => state.items)
+  const { update, add } = useRequirements.getState()
   const me = useCurrentUser()
-  const canSeeCommercial = useCan('recruitment.salary.view')
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Requirement>()
   const [draft, setDraft] = useState<Draft>(draftFrom())
-  const [deleting, setDeleting] = useState<Requirement>()
   const [notice, setNotice] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
-
-  useEffect(() => {
-    if (open) setDraft(draftFrom(editing))
-  }, [open, editing])
 
   const visible = me.role === 'recruiter'
     ? items.filter((r) => r.recruiterId === me.id)
@@ -95,11 +111,11 @@ export function Requirements() {
     setOpen(true)
   }
 
-  const clientSuggestions = useMemo(() => {
-    const query = draft.clientName.trim().toLowerCase()
-    if (!query) return []
-    return clients.filter((client) => client.companyName.toLowerCase().includes(query)).slice(0, 6)
-  }, [clients, draft.clientName])
+  const searched = useMemo(
+    () => searchRows(visible, q, (r) =>
+      `${r.roleId} ${r.spoc || ''} ${r.accountManager || ''} ${r.clientName || r.client || ''} ${r.location || ''} ${r.title}`),
+    [visible, q],
+  )
 
   const save = () => {
     const nextErrors: Record<string, string> = {}
@@ -119,10 +135,10 @@ export function Requirements() {
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length) return
 
-    const roleTitle = draft.title.trim()
-    const title = roleTitle || `${draft.roleId.trim()}${draft.location.trim() ? ` · ${draft.location.trim()}` : ''}`
+    const title = draft.title.trim() || `${draft.roleId.trim()}${draft.location.trim() ? ` · ${draft.location.trim()}` : ''}`
     const fields = {
       title,
+      description: draft.description.trim() || undefined,
       roleId: draft.roleId.trim(),
       geo: (draft.geo || undefined) as Requirement['geo'],
       spoc: draft.spoc.trim() || undefined,
@@ -134,6 +150,7 @@ export function Requirements() {
       priorityLevel: draft.priorityLevel || 'Medium',
       accountManager: draft.accountManager.trim() || undefined,
       dayRate: draft.dayRate ? Number(draft.dayRate) : undefined,
+      dayRateCurrency: draft.dayRateCurrency || undefined,
       currencyConversionRate: draft.currencyConversionRate ? Number(draft.currencyConversionRate) : undefined,
       vatGst: draft.vatGst ? Number(draft.vatGst) : undefined,
       location: draft.location.trim() || undefined,
@@ -145,7 +162,7 @@ export function Requirements() {
       stage: draft.stage,
       priority: (draft.priorityLevel === 'Critical' ? 'critical' : draft.priorityLevel === 'High' ? 'high' : 'medium') as Requirement['priority'],
       recruiterId: draft.recruiterId || me.id,
-      targetDate: draft.roleOpenDate,
+      targetDate: draft.roleClosedDate || editing?.targetDate || draft.roleOpenDate,
     }
     if (editing) update(editing.id, fields)
     else add(fields)
@@ -154,48 +171,95 @@ export function Requirements() {
     setEditing(undefined)
   }
 
-  const linked = (item: Requirement) =>
-    submissions.filter((submission) => submission.requirementId === item.id).length
-      ? [`${submissions.filter((submission) => submission.requirementId === item.id).length} submission(s)`]
-      : []
+  const recruiterNames = (item: Requirement) =>
+    item.recruiterId
+      ?.split(',')
+      .map((id) => USERS.find((user) => user.id === id.trim())?.name || id.trim())
+      .filter(Boolean)
+      .join(', ') || '-'
 
-  const commercialColumns = canSeeCommercial ? [
-    { key: 'dayRate', header: 'Day Rate', type: 'text' as const, value: (r: Requirement) => r.dayRate ?? '—' },
-    { key: 'conversion', header: 'Currency Conversion Rate', type: 'text' as const, value: (r: Requirement) => r.currencyConversionRate ?? '—' },
-    { key: 'vat', header: 'VAT/GST', type: 'text' as const, value: (r: Requirement) => r.vatGst ?? '—' },
-  ] : []
+  const isOverdue = (item: Requirement) => {
+    if (item.stage === 'Closed') return false
+    const closeDate = item.roleClosedDate || item.targetDate
+    return !!closeDate && closeDate < today()
+  }
+
+  const details = (item: Requirement) => [
+    ['Role ID', displayValue(item.roleId)],
+    ['Geo', displayValue(item.geo)],
+    ['SPOC', displayValue(item.spoc)],
+    ['Client Name', displayValue(item.clientName || item.client)],
+    ['Role Open Date', item.roleOpenDate ? formatDate(item.roleOpenDate) : '-'],
+    ['Role Closed Date', item.roleClosedDate ? formatDate(item.roleClosedDate) : '-'],
+    ['Priority Level', displayValue(item.priorityLevel)],
+    ['Account Manager', displayValue(item.accountManager)],
+    ['Day Rate', dayRateValue(item)],
+    ['Currency Conversion Rate', displayValue(item.currencyConversionRate)],
+    ['VAT/GST', displayValue(item.vatGst)],
+    ['Location', displayValue(item.location)],
+    ['Mode of Work', displayValue(item.modeOfWork)],
+    ['Employment Type', displayValue(item.employmentType)],
+    ['Contract Duration', displayValue(item.contractDuration)],
+    ['Number of Positions', item.numberOfPositions == null ? '-' : String(item.numberOfPositions)],
+    ['Stage', displayValue(item.stage)],
+  ] as const
 
   return (
     <>
       {notice && <p className="mb-3 text-sm text-tone-green" role="status">{notice}</p>}
       <BoardToolbar search={q} onSearch={setQ} newLabel="New requirement" onNew={() => openModal()} />
-      <Board
-        rows={searchRows(visible, q, (r) => `${r.roleId} ${r.clientName || r.client} ${r.spoc || ''} ${r.accountManager || ''}`)}
-        groups={REQUIREMENT_STAGES.map(({ value, label, tone }) => ({ id: value, label, tone }))}
-        groupOf={(r) => r.stage}
-        titleHeader="Role"
-        title={(r) => (
-          <div className="flex items-center justify-between gap-2">
-            <span>{r.roleId} · {r.title}</span>
-            {canManageRecruitmentRecord(me, r.recruiterId) && (
-              <span className="flex shrink-0 gap-1">
-                <Button size="sm" variant="secondary" onClick={(event) => { event.stopPropagation(); openModal(r) }}>Edit</Button>
-                <Button size="sm" variant="danger" onClick={(event) => { event.stopPropagation(); setDeleting(r) }}>Delete</Button>
-              </span>
+      {REQUIREMENT_STAGES.map((group) => {
+        const groupItems = searched.filter((item) => item.stage === group.value)
+        return (
+          <section key={group.value} className="mb-6">
+            <h2 className="mb-3 text-base font-semibold text-ink-900">{group.label}</h2>
+            {groupItems.length === 0 ? (
+              <p className="text-sm text-ink-400">No requirements.</p>
+            ) : (
+              <div className="space-y-4">
+                {groupItems.map((item) => (
+                  <Card
+                    key={item.id}
+                    title={
+                      <span>
+                        {displayValue(item.title)}
+                        <span className="ml-2 text-xs font-normal text-ink-500">{displayValue(item.roleId)}</span>
+                      </span>
+                    }
+                    action={canManageRecruitmentRecord(me, item.recruiterId) ? (
+                      <Button size="sm" variant="secondary" onClick={() => openModal(item)}>Edit</Button>
+                    ) : undefined}
+                  >
+                    <div className="mb-4">
+                      <p className="text-sm text-ink-700">{displayValue(item.description)}</p>
+                      <p className="mt-2 text-xs text-ink-500">Assigned recruiters: {recruiterNames(item)}</p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+                      {details(item).map(([label, value]) => (
+                        <div key={label} className="min-w-0 rounded-lg border border-line p-3">
+                          <p className="text-xs font-medium text-ink-500">{label}</p>
+                          {label === 'Priority Level' ? (
+                            <Badge tone={priorityTone(item.priorityLevel)}>{displayValue(item.priorityLevel)}</Badge>
+                          ) : label === 'Stage' ? (
+                            <Badge tone={stageTone(item.stage)}>{displayValue(item.stage)}</Badge>
+                          ) : label === 'Role Closed Date' ? (
+                            <div className="mt-1 flex flex-wrap items-center gap-2">
+                              <span className={isOverdue(item) ? 'text-tone-red' : 'text-sm text-ink-900'}>{value}</span>
+                              {isOverdue(item) && <Badge tone="red">Overdue</Badge>}
+                            </div>
+                          ) : (
+                            <p className="mt-1 break-words text-sm text-ink-900">{value}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                ))}
+              </div>
             )}
-          </div>
-        )}
-        columns={[
-          { key: 'client', header: 'Client Name', width: 150, value: (r) => r.clientName || r.client || '—' },
-          { key: 'geo', header: 'Geo', width: 90, value: (r) => r.geo || '—' },
-          { key: 'location', header: 'Location', width: 120, value: (r) => r.location || '—' },
-          { key: 'stage', header: 'Stage', width: 100, type: 'status', options: REQUIREMENT_STAGES, value: (r) => r.stage, onChange: (r, v) => update(r.id, { stage: v as Requirement['stage'] }) },
-          { key: 'priority', header: 'Priority Level', width: 110, value: (r) => r.priorityLevel },
-          { key: 'positions', header: 'Number of Positions', width: 120, type: 'number', value: (r) => r.numberOfPositions },
-          { key: 'openDate', header: 'Role Open Date', width: 120, type: 'date', value: (r) => r.roleOpenDate },
-          ...commercialColumns,
-        ]}
-      />
+          </section>
+        )
+      })}
       <Modal
         open={open}
         onClose={() => setOpen(false)}
@@ -204,51 +268,28 @@ export function Requirements() {
       >
         <div className="grid max-h-[70vh] grid-cols-2 gap-4 overflow-y-auto">
           <Field label="Role title" className="col-span-2"><Input value={draft.title} onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))} /></Field>
+          <Field label="Description" className="col-span-2"><Input value={draft.description} onChange={(e) => setDraft((p) => ({ ...p, description: e.target.value }))} /></Field>
           <Field label="Role ID" hint={errors.roleId}><Input required value={draft.roleId} onChange={(e) => setDraft((p) => ({ ...p, roleId: e.target.value }))} /></Field>
           <Field label="Geo"><Select value={draft.geo} placeholder="Select Geo" options={[{ value: 'Onshore', label: 'Onshore' }, { value: 'Offshore', label: 'Offshore' }]} onChange={(e) => setDraft((p) => ({ ...p, geo: e.target.value }))} /></Field>
           <Field label="SPOC"><Input value={draft.spoc} onChange={(e) => setDraft((p) => ({ ...p, spoc: e.target.value }))} /></Field>
-          <Field label="Client Name" hint={errors.clientName}>
-            <Input required value={draft.clientName} onChange={(e) => {
-              const value = e.target.value
-              const exact = clients.find((client) => client.companyName.toLowerCase() === value.trim().toLowerCase())
-              setDraft((p) => ({ ...p, clientName: value, clientId: exact?.id ?? '' }))
-            }} />
-            {draft.clientName && clientSuggestions.length > 0 && (
-              <div className="mt-1 rounded-md border border-line bg-surface">
-                {clientSuggestions.map((client) => (
-                  <button key={client.id} type="button" className="block w-full px-3 py-1 text-left text-sm hover:bg-canvas" onClick={() => setDraft((p) => ({ ...p, clientName: client.companyName, clientId: client.id }))}>{client.companyName}</button>
-                ))}
-              </div>
-            )}
-          </Field>
+          <Field label="Client Name" hint={errors.clientName}><Input required value={draft.clientName} onChange={(e) => setDraft((p) => ({ ...p, clientName: e.target.value }))} /></Field>
           <Field label="Role Open Date" hint={errors.roleOpenDate}><Input required type="date" value={draft.roleOpenDate} onChange={(e) => setDraft((p) => ({ ...p, roleOpenDate: e.target.value }))} /></Field>
           <Field label="Role Closed Date" hint={errors.roleClosedDate}><Input type="date" value={draft.roleClosedDate} onChange={(e) => setDraft((p) => ({ ...p, roleClosedDate: e.target.value }))} /></Field>
           <Field label="Priority Level"><Select value={draft.priorityLevel} options={[{ value: 'Medium', label: 'Medium' }, { value: 'High', label: 'High' }, { value: 'Critical', label: 'Critical' }]} onChange={(e) => setDraft((p) => ({ ...p, priorityLevel: e.target.value as Requirement['priorityLevel'] }))} /></Field>
           <Field label="Account Manager"><Input value={draft.accountManager} onChange={(e) => setDraft((p) => ({ ...p, accountManager: e.target.value }))} /></Field>
-          <Can permission="recruitment.salary.view">
-            <Field label="Day Rate" hint={errors.dayRate}><Input value={draft.dayRate} onChange={(e) => setDraft((p) => ({ ...p, dayRate: e.target.value }))} /></Field>
-          </Can>
-          <Can permission="recruitment.salary.view">
-            <Field label="Currency Conversion Rate" hint={errors.currencyConversionRate}><Input value={draft.currencyConversionRate} onChange={(e) => setDraft((p) => ({ ...p, currencyConversionRate: e.target.value }))} /></Field>
-          </Can>
-          <Can permission="recruitment.salary.view">
-            <Field label="VAT/GST" hint={errors.vatGst}><Input value={draft.vatGst} onChange={(e) => setDraft((p) => ({ ...p, vatGst: e.target.value }))} /></Field>
-          </Can>
+          <Field label="Day Rate" hint={errors.dayRate}><Input value={draft.dayRate} onChange={(e) => setDraft((p) => ({ ...p, dayRate: e.target.value }))} /></Field>
+          <Field label="Day Rate Currency"><Select value={draft.dayRateCurrency} options={[{ value: 'GBP', label: 'GBP' }, { value: 'USD', label: 'USD' }, { value: 'EUR', label: 'EUR' }, { value: 'INR', label: 'INR' }]} onChange={(e) => setDraft((p) => ({ ...p, dayRateCurrency: e.target.value }))} /></Field>
+          <Field label="Currency Conversion Rate" hint={errors.currencyConversionRate}><Input value={draft.currencyConversionRate} onChange={(e) => setDraft((p) => ({ ...p, currencyConversionRate: e.target.value }))} /></Field>
+          <Field label="VAT/GST" hint={errors.vatGst}><Input value={draft.vatGst} onChange={(e) => setDraft((p) => ({ ...p, vatGst: e.target.value }))} /></Field>
           <Field label="Location"><Input value={draft.location} onChange={(e) => setDraft((p) => ({ ...p, location: e.target.value }))} /></Field>
           <Field label="Mode of Work"><Select value={draft.modeOfWork} placeholder="Select Mode of Work" options={[{ value: 'Onsite', label: 'Onsite' }, { value: 'Hybrid', label: 'Hybrid' }, { value: 'Remote', label: 'Remote' }]} onChange={(e) => setDraft((p) => ({ ...p, modeOfWork: e.target.value }))} /></Field>
           <Field label="Employment Type"><Select value={draft.employmentType} placeholder="Select Employment Type" options={[{ value: 'Permanent', label: 'Permanent' }, { value: 'Contract', label: 'Contract' }, { value: 'Intern', label: 'Intern' }]} onChange={(e) => setDraft((p) => ({ ...p, employmentType: e.target.value }))} /></Field>
           <Field label="Contract Duration"><Input value={draft.contractDuration} onChange={(e) => setDraft((p) => ({ ...p, contractDuration: e.target.value }))} /></Field>
           <Field label="Number of Positions" hint={errors.numberOfPositions}><Input required value={draft.numberOfPositions} onChange={(e) => setDraft((p) => ({ ...p, numberOfPositions: e.target.value }))} /></Field>
-          <Field label="Stage"><Select required value={draft.stage} options={REQUIREMENT_STAGES} onChange={(e) => {
-            const stage = e.target.value as Requirement['stage']
-            setDraft((p) => ({ ...p, stage, roleClosedDate: stage === 'Closed' && !p.roleClosedDate ? today() : p.roleClosedDate }))
-          }} /></Field>
+          <Field label="Stage"><Select required value={draft.stage} options={REQUIREMENT_STAGES} onChange={(e) => setDraft((p) => ({ ...p, stage: e.target.value as Requirement['stage'] }))} /></Field>
           <Field label="Recruiter"><Select value={draft.recruiterId} placeholder="Select recruiter" options={USERS.filter((user) => user.department === 'Recruitment').map((user) => ({ value: user.id, label: user.name }))} onChange={(e) => setDraft((p) => ({ ...p, recruiterId: e.target.value }))} /></Field>
         </div>
       </Modal>
-      {deleting && (
-        <ConfirmDeleteModal open entity="requirement" name={`"${deleting.title}"`} links={linked(deleting)} onCancel={() => setDeleting(undefined)} onConfirm={() => { remove(deleting.id); setDeleting(undefined); setNotice('Requirement deleted successfully.') }} />
-      )}
     </>
   )
 }

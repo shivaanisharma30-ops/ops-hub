@@ -49,6 +49,7 @@ migrateRecruitmentStorage()
 
 export interface Requirement extends Entity {
   title: string // role, e.g. "Senior Data Engineer"
+  description?: string
   client: string
   clientId?: string
   roleId: string
@@ -60,6 +61,7 @@ export interface Requirement extends Entity {
   priorityLevel: 'Medium' | 'High' | 'Critical'
   accountManager?: string
   dayRate?: number
+  dayRateCurrency?: string
   currencyConversionRate?: number
   vatGst?: number
   location?: string
@@ -331,6 +333,7 @@ const requirementSeeds = [
     priorityLevel: 'High',
     accountManager: 'Jagdish',
     dayRate: 650,
+    dayRateCurrency: 'GBP',
     currencyConversionRate: 83,
     vatGst: 18,
     location: 'Mumbai',
@@ -357,6 +360,7 @@ const requirementSeeds = [
     priorityLevel: 'Critical',
     accountManager: 'Soundarya',
     dayRate: 720,
+    dayRateCurrency: 'GBP',
     currencyConversionRate: 83,
     vatGst: 18,
     location: 'Pune',
@@ -383,6 +387,7 @@ const requirementSeeds = [
     priorityLevel: 'Medium',
     accountManager: 'Jagdish',
     dayRate: 500,
+    dayRateCurrency: 'GBP',
     currencyConversionRate: 83,
     vatGst: 18,
     location: 'Bengaluru',
