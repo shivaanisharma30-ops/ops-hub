@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Badge, BoardToolbar, Button, Card, Field, Input, Modal, Select, searchRows } from '@/components/ui'
+import { Badge, BoardToolbar, Button, Field, Input, Modal, Select, searchRows } from '@/components/ui'
 import { useCurrentUser } from '@/core/auth/authStore'
 import { USERS } from '@/core/auth/users'
 import { formatDate, formatMoney } from '@/core/utils'
@@ -171,41 +171,25 @@ export function Requirements() {
     setEditing(undefined)
   }
 
-  const recruiterNames = (item: Requirement) =>
-    item.recruiterId
-      ?.split(',')
-      .map((id) => USERS.find((user) => user.id === id.trim())?.name || id.trim())
-      .filter(Boolean)
-      .join(', ') || '-'
-
   const isOverdue = (item: Requirement) => {
     if (item.stage === 'Closed') return false
     const closeDate = item.roleClosedDate || item.targetDate
     return !!closeDate && closeDate < today()
   }
 
-  const details = (item: Requirement) => [
-    ['Role ID', displayValue(item.roleId)],
-    ['Geo', displayValue(item.geo)],
-    ['SPOC', displayValue(item.spoc)],
-    ['Client Name', displayValue(item.clientName || item.client)],
-    ['Role Open Date', item.roleOpenDate ? formatDate(item.roleOpenDate) : '-'],
-    ['Role Closed Date', item.roleClosedDate ? formatDate(item.roleClosedDate) : '-'],
-    ['Priority Level', displayValue(item.priorityLevel)],
-    ['Account Manager', displayValue(item.accountManager)],
-    ['Day Rate', dayRateValue(item)],
-    ['Currency Conversion Rate', displayValue(item.currencyConversionRate)],
-    ['VAT/GST', displayValue(item.vatGst)],
-    ['Location', displayValue(item.location)],
-    ['Mode of Work', displayValue(item.modeOfWork)],
-    ['Employment Type', displayValue(item.employmentType)],
-    ['Contract Duration', displayValue(item.contractDuration)],
-    ['Number of Positions', item.numberOfPositions == null ? '-' : String(item.numberOfPositions)],
-    ['Stage', displayValue(item.stage)],
-  ] as const
-
   return (
     <>
+      <style>{`
+        .recruitment-requirements-table table { table-layout: fixed; }
+        @media (min-width: 1100px) {
+          .recruitment-requirements-table { overflow-x: hidden; }
+          .recruitment-requirements-table .requirements-role,
+          .recruitment-requirements-table .requirements-actions { position: static !important; }
+        }
+        @media (max-width: 1099px) {
+          .recruitment-requirements-table table { min-width: 1600px; }
+        }
+      `}</style>
       {notice && <p className="mb-3 text-sm text-tone-green" role="status">{notice}</p>}
       <BoardToolbar search={q} onSearch={setQ} newLabel="New requirement" onNew={() => openModal()} />
       {REQUIREMENT_STAGES.map((group) => {
@@ -216,45 +200,62 @@ export function Requirements() {
             {groupItems.length === 0 ? (
               <p className="text-sm text-ink-400">No requirements.</p>
             ) : (
-              <div className="space-y-4">
-                {groupItems.map((item) => (
-                  <Card
-                    key={item.id}
-                    title={
-                      <span>
-                        {displayValue(item.title)}
-                        <span className="ml-2 text-xs font-normal text-ink-500">{displayValue(item.roleId)}</span>
-                      </span>
-                    }
-                    action={canManageRecruitmentRecord(me, item.recruiterId) ? (
-                      <Button size="sm" variant="secondary" onClick={() => openModal(item)}>Edit</Button>
-                    ) : undefined}
-                  >
-                    <div className="mb-4">
-                      <p className="text-sm text-ink-700">{displayValue(item.description)}</p>
-                      <p className="mt-2 text-xs text-ink-500">Assigned recruiters: {recruiterNames(item)}</p>
-                    </div>
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-                      {details(item).map(([label, value]) => (
-                        <div key={label} className="min-w-0 rounded-lg border border-line p-3">
-                          <p className="text-xs font-medium text-ink-500">{label}</p>
-                          {label === 'Priority Level' ? (
-                            <Badge tone={priorityTone(item.priorityLevel)}>{displayValue(item.priorityLevel)}</Badge>
-                          ) : label === 'Stage' ? (
-                            <Badge tone={stageTone(item.stage)}>{displayValue(item.stage)}</Badge>
-                          ) : label === 'Role Closed Date' ? (
-                            <div className="mt-1 flex flex-wrap items-center gap-2">
-                              <span className={isOverdue(item) ? 'text-tone-red' : 'text-sm text-ink-900'}>{value}</span>
-                              {isOverdue(item) && <Badge tone="red">Overdue</Badge>}
-                            </div>
-                          ) : (
-                            <p className="mt-1 break-words text-sm text-ink-900">{value}</p>
-                          )}
-                        </div>
+              <div className="recruitment-requirements-table overflow-x-auto rounded-lg border border-line">
+                <table className="w-full table-fixed border-collapse text-[12px]">
+                  <thead>
+                    <tr className="border-b border-line text-left text-[11px] font-medium text-ink-500">
+                      {[
+                        ['Role', '13'], ['Geo', '3'], ['SPOC', '4'], ['Client Name', '9'],
+                        ['Role Open Date', '6'], ['Role Closed Date', '6'], ['Priority Level', '4'],
+                        ['Account Manager', '9'], ['Day Rate', '6'], ['Currency Conversion Rate', '6'],
+                        ['VAT/GST', '3'], ['Location', '5'], ['Mode of Work', '4'], ['Employment Type', '5'],
+                        ['Contract Duration', '5'], ['Number of Positions', '3'], ['Stage', '3'], ['Actions', '6'],
+                      ].map(([label, width], index) => (
+                        <th
+                          key={label}
+                          className={`border-l border-line px-1.5 py-2 text-center align-middle font-medium ${index === 0 ? 'requirements-role sticky left-0 z-20 bg-surface' : ''} ${index === 17 ? 'requirements-actions sticky right-0 z-20 bg-surface' : ''}`}
+                          style={{ width: `${width}%` }}
+                        >
+                          {label}
+                        </th>
                       ))}
-                    </div>
-                  </Card>
-                ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groupItems.map((item) => (
+                      <tr key={item.id} className="border-b border-line last:border-0">
+                        <td className="requirements-role sticky left-0 z-10 border-l border-line bg-surface px-1.5 py-1.5 text-ink-900">
+                          <div className="break-words font-medium">{displayValue(item.title)}</div>
+                          <div className="break-words text-[11px] text-ink-500">{displayValue(item.roleId)}</div>
+                        </td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.geo)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.spoc)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.clientName || item.client)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{item.roleOpenDate ? formatDate(item.roleOpenDate) : '-'}</td>
+                        <td className={`border-l border-line px-1.5 py-1.5 text-center break-words ${isOverdue(item) ? 'text-tone-red' : ''}`}>
+                          {item.roleClosedDate ? formatDate(item.roleClosedDate) : '-'}
+                          {isOverdue(item) && <div><Badge tone="red">Overdue</Badge></div>}
+                        </td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center"><Badge tone={priorityTone(item.priorityLevel)}>{displayValue(item.priorityLevel)}</Badge></td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.accountManager)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{dayRateValue(item)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.currencyConversionRate)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.vatGst)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.location)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.modeOfWork)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.employmentType)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{displayValue(item.contractDuration)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center break-words">{item.numberOfPositions == null ? '-' : String(item.numberOfPositions)}</td>
+                        <td className="border-l border-line px-1.5 py-1.5 text-center"><Badge tone={stageTone(item.stage)}>{displayValue(item.stage)}</Badge></td>
+                        <td className="requirements-actions sticky right-0 z-10 border-l border-line bg-surface px-1 py-1.5 text-center">
+                          {canManageRecruitmentRecord(me, item.recruiterId) && (
+                            <Button size="sm" variant="secondary" onClick={() => openModal(item)}>Edit</Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </section>
