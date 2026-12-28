@@ -83,9 +83,8 @@ function SubmissionModal({
   const requirement = requirements.find((item) => item.id === draft.requirementId)
   const candidateOptions = candidates
     .filter((candidate) => me.role === 'recruiter' ? candidate.recruiterId === me.id : true)
-    .map((candidate) => ({ value: candidate.id, label: candidate.name }))
+    .map((candidate) => ({ value: candidate.id, label: candidate.candidateName || candidate.name || 'Candidate' }))
   const requirementOptions = requirements
-    .filter((item) => me.role === 'recruiter' ? item.recruiterId === me.id : true)
     .map((item) => ({ value: item.id, label: `${item.title} · ${item.client}` }))
 
   const save = () => {
@@ -154,7 +153,7 @@ function SubmissionModal({
           <Field label="Client" className="col-span-2">
             <input
               className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-sm text-ink-700"
-              value={getClientById(requirement.clientId)?.companyName ?? deletedRecordLabel(requirement.clientId)}
+              value={getClientById(requirement.clientId)?.companyName ?? requirement.clientName ?? requirement.client ?? '—'}
               readOnly
             />
           </Field>
@@ -215,11 +214,12 @@ export function Submissions() {
 
   const rows = visible.map((submission) => ({
     ...submission,
-    candidateName: getCandidateById(submission.candidateId)?.name ?? deletedRecordLabel(submission.candidateId),
+    candidateName: getCandidateById(submission.candidateId)?.candidateName ?? getCandidateById(submission.candidateId)?.name ?? deletedRecordLabel(submission.candidateId),
     requirementTitle: getRequirementById(submission.requirementId)?.title ?? deletedRecordLabel(submission.requirementId),
     clientName: getClientById(submission.clientId)?.companyName
+      ?? getRequirementById(submission.requirementId)?.clientName
       ?? getRequirementById(submission.requirementId)?.client
-      ?? deletedRecordLabel(submission.clientId),
+      ?? '—',
   }))
 
   const save = (draft: SubmissionDraft) => {
@@ -252,14 +252,14 @@ export function Submissions() {
     addSubmission({
       candidateId: draft.candidateId,
       requirementId: draft.requirementId,
-      clientId: requirement.clientId,
+      clientId: requirement.clientId ?? '',
       recruiterId: draft.recruiterId,
       submittedOn: draft.submittedOn,
       status: draft.status,
       clientFeedback: draft.clientFeedback,
       rejectionReason: draft.rejectionReason,
     })
-    updateCandidate(draft.candidateId, { stage: 'submitted' })
+    updateCandidate(draft.candidateId, { status: 'screening' })
     setModalOpen(false)
     setNotice('Submission added successfully.')
   }
@@ -317,10 +317,10 @@ export function Submissions() {
         <ConfirmDeleteModal
           open
           entity="submission"
-          name={`${getCandidateById(deleting.candidateId)?.name ?? deletedRecordLabel(deleting.candidateId)} → ${getRequirementById(deleting.requirementId)?.title ?? deletedRecordLabel(deleting.requirementId)}`}
+          name={`${getCandidateById(deleting.candidateId)?.candidateName ?? getCandidateById(deleting.candidateId)?.name ?? deletedRecordLabel(deleting.candidateId)} → ${getRequirementById(deleting.requirementId)?.title ?? deletedRecordLabel(deleting.requirementId)}`}
           links={(() => {
             const links: string[] = []
-            const ints = interviews.filter((item) => item.submissionId === deleting.id)
+            const ints = interviews.filter((item) => item.candidateId === deleting.candidateId && item.requirementId === deleting.requirementId)
             const offs = offers.filter((item) => item.submissionId === deleting.id)
             if (ints.length) links.push(`${ints.length} interview(s)`)
             if (offs.length) links.push(`${offs.length} offer(s)`)

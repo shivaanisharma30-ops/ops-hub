@@ -1,8 +1,8 @@
-import type { Entity, Priority, StatusOption } from '@/core/types'
+import type { Entity, StatusOption } from '@/core/types'
 import { createCollection, seedItem } from '@/core/store/createCollection'
 import { daysFromToday } from '@/core/utils'
 
-const RECRUITMENT_DATA_VERSION = 2
+const RECRUITMENT_DATA_VERSION = 8
 const RECRUITMENT_DATA_VERSION_KEY = 'opshub:recruitment.dataVersion'
 const RECRUITMENT_MIGRATION_KEY = 'opshub:recruitment.migration.v1'
 const RECRUITMENT_STORAGE_KEYS = [
@@ -13,6 +13,7 @@ const RECRUITMENT_STORAGE_KEYS = [
   'opshub:recruitment.interviews',
   'opshub:recruitment.offers',
   'opshub:recruitment.candidateVersions',
+  'opshub:recruitment.recruiters',
 ]
 
 const migrateRecruitmentStorage = () => {
@@ -25,7 +26,57 @@ const migrateRecruitmentStorage = () => {
         const saved = window.localStorage.getItem(key)
         if (saved) {
           try {
-            result[key] = JSON.parse(saved)
+            const parsed = JSON.parse(saved) as { state?: { items?: unknown[] }; items?: unknown[] }
+            if (key === 'opshub:recruitment.requirements') {
+              const items = Array.isArray(parsed?.state?.items) ? parsed.state!.items : Array.isArray(parsed.items) ? parsed.items : []
+              const converted = items.map((raw) => {
+                const item = raw as Record<string, unknown>
+                const oldStage = String(item.stage ?? '').toLowerCase()
+                const stage = oldStage === 'closed' ? 'closed' : oldStage === 'hold' || oldStage === 'on_hold' ? 'hold' : 'open'
+                return { ...item, stage }
+              })
+              result[key] = parsed?.state ? { ...parsed, state: { ...parsed.state, items: converted } } : { state: { items: converted }, version: 1 }
+            } else if (key === 'opshub:recruitment.interviews') {
+              const items = Array.isArray(parsed?.state?.items) ? parsed.state!.items : Array.isArray(parsed.items) ? parsed.items : []
+              const converted = items.map((raw) => {
+                const item = raw as Record<string, unknown>
+                const oldStatus = String(item.status ?? '').toLowerCase()
+                const oldOutcome = String(item.outcome ?? '').toLowerCase()
+                let status: string = 'scheduled'
+                if (oldStatus === 'rescheduled') status = 'rescheduled'
+                else if (oldStatus === 'no_show') status = 'no_show'
+                else if (oldStatus === 'cancelled' || oldStatus === 'drop') status = 'cancelled'
+                else if (oldStatus === 'completed') status = 'completed'
+                else if (oldStatus === 'reject') status = 'completed'
+                const interviewers = Array.isArray(item.interviewers)
+                  ? item.interviewers
+                  : Array.isArray(item.panelMembers)
+                    ? (item.panelMembers as Array<{ name?: string }>).map((member) => String(member.name ?? '')).filter(Boolean)
+                    : []
+                const {
+                  platform: _platform,
+                  invitationStatus: _invitationStatus,
+                  panelMembers: _panelMembers,
+                  panelMemberEmails: _panelMemberEmails,
+                  ...rest
+                } = item
+                return {
+                  ...rest,
+                  status,
+                  mode: item.mode === 'phone' || item.mode === 'in_person' ? item.mode : 'video',
+                  outcome: oldOutcome === 'passed' ? 'passed' : oldOutcome === 'failed' || oldStatus === 'reject' ? 'failed' : 'pending',
+                  feedback: item.feedback ?? item.commentSection ?? '',
+                  interviewers,
+                  interviewPanelName: item.interviewPanelName ?? item.panelName ?? 'Interview panel',
+                  commentSection: item.commentSection ?? item.feedback ?? '',
+                  duration: item.duration ?? 60,
+                  meetingLink: item.meetingLink ?? '',
+                }
+              })
+              result[key] = parsed?.state ? { ...parsed, state: { ...parsed.state, items: converted } } : { state: { items: converted }, version: 1 }
+            } else {
+              result[key] = parsed
+            }
           } catch {
             // Ignore corrupt module storage; the seed data is rebuilt below.
           }
@@ -33,7 +84,10 @@ const migrateRecruitmentStorage = () => {
         return result
       }, {})
       window.localStorage.setItem(RECRUITMENT_MIGRATION_KEY, JSON.stringify(savedData))
-      RECRUITMENT_STORAGE_KEYS.forEach((key) => window.localStorage.removeItem(key))
+      RECRUITMENT_STORAGE_KEYS.forEach((key) => {
+        if (key === 'opshub:recruitment.candidates') return
+        window.localStorage.removeItem(key)
+      })
     }
     window.localStorage.setItem(RECRUITMENT_DATA_VERSION_KEY, String(RECRUITMENT_DATA_VERSION))
   }
@@ -49,14 +103,40 @@ migrateRecruitmentStorage()
 
 export interface Requirement extends Entity {
   title: string // role, e.g. "Senior Data Engineer"
+  description?: string
+  assignedRecruiterIds?: string[]
   client: string
-  clientId: string
+  clientId?: string
+  roleId: string
+  geo?: 'Onshore' | 'Offshore'
+  spoc?: string
+  clientName: string
+  roleOpenDate: string
+  roleClosedDate?: string
+  priorityLevel: 'Medium' | 'High' | 'Critical'
+  accountManager?: string
+  dayRate?: number
+  dayRateCurrency?: string
+  currencyConversionRate?: number
+  vatGst?: number
+  location?: string
+  modeOfWork?: 'Onsite' | 'Hybrid' | 'Remote'
+  employmentType?: 'Permanent' | 'Contract' | 'Intern'
+  contractDuration?: string
+  numberOfPositions: number
+  stage: 'open' | 'hold' | 'closed'
   recruiterId: string
   openings: number
-  stage: 'open' | 'sourcing' | 'interviewing' | 'offer' | 'closed' | 'on_hold'
-  priority: Priority
+  /** @deprecated Use priorityLevel. */
+  priority?: 'low' | 'medium' | 'high' | 'critical' | 'urgent'
+  /** @deprecated Use roleOpenDate and roleClosedDate. */
   targetDate: string
 }
+
+export const stageLabel = (stage: Requirement['stage'] | string) =>
+  stage === 'closed' || stage === 'Closed' ? 'Closed'
+    : stage === 'hold' || stage === 'Hold' ? 'Hold'
+      : 'Open'
 
 export interface Client extends Entity {
   companyName: string
@@ -81,19 +161,72 @@ export const CLIENT_STATUSES: StatusOption[] = [
 ]
 
 export interface Candidate extends Entity {
-  name: string
-  role: string
+  date: string
+  recruiter: string
   recruiterId: string
-  stage: 'screening' | 'submitted' | 'interview' | 'offer' | 'hired' | 'placed' | 'rejected'
-  interviewDate: string
+  requirementId?: string
+  roleId?: string
+  roleName?: string
+  client?: string
+  geo?: string
+  spoc?: string
+  candidateName: string
+  emailId: string
+  phoneNumber: string
+  cvToJdMatchPercentage: string
+  experience: string
+  currentCtc: string
+  expectedCtc: string
+  noticePeriod: string
+  currentLocation: string
+  preferredLocation: string
+  source: string
+  referredBy?: string
+  comments: string
+  cv?: CandidateCv
   cvFileName: string
   cvFileSize?: number
   cvFileType?: string
   cvUploadedAt?: string
   cvFileId?: string
-  currentCtc: number
-  expectedCtc: number
+  status: 'new' | 'screening' | 'shortlisted' | 'rejected' | 'placed'
+  sharedWithClient: boolean
+  cvSubmissionDate?: string
+  clientFeedback?: string
+  feedbackStatus?: 'awaiting' | 'received' | 'shortlisted' | 'rejected' | 'delayed'
+  feedbackReceivedDate?: string
+  /** @deprecated Migrated to candidateName. */
+  name?: string
+  /** @deprecated Migrated to roleName/requirement. */
+  role?: string
+  /** @deprecated Migrated to date. */
+  interviewDate?: string
+  /** @deprecated Keep unmapped legacy fields for migration compatibility. */
+  currentRole?: string
+  /** @deprecated Keep unmapped legacy fields for migration compatibility. */
+  skills?: string
 }
+
+export interface CandidateCv {
+  fileName: string
+  fileSize?: number
+  fileType?: string
+  uploadedAt?: string
+  fileId?: string
+}
+
+export interface Recruiter extends Entity {
+  name: string
+  userId?: string
+}
+
+export interface RecruitmentSettings extends Entity {
+  feedbackDelayDays: number
+}
+
+export const useRecruitmentSettings = createCollection<RecruitmentSettings>('recruitment.settings', [
+  seedItem<RecruitmentSettings>({ feedbackDelayDays: 5 }),
+])
 
 export interface Submission extends Entity {
   candidateId: string
@@ -106,17 +239,34 @@ export interface Submission extends Entity {
   rejectionReason: string
 }
 
+export type InterviewAttachmentLabel = 'Screenshot' | 'Recording' | 'Transcript'
+
+export interface InterviewAttachment {
+  label: InterviewAttachmentLabel
+  fileName: string
+  fileSize?: number
+  fileType?: string
+  fileId: string
+  uploadedAt?: string
+}
+
 export interface Interview extends Entity {
-  submissionId: string
+  candidateId: string
+  requirementId: string
   round: number
   roundType: 'hr' | 'technical' | 'managerial' | 'client_final'
   mode: 'video' | 'phone' | 'in_person'
   scheduledAt: string
+  duration: number
   interviewers: string[]
+  interviewPanelName: string
   status: 'scheduled' | 'completed' | 'cancelled' | 'rescheduled' | 'no_show'
   outcome: 'pending' | 'passed' | 'failed'
   feedback: string
+  commentSection: string
   recruiterId: string
+  meetingLink: string
+  attachments?: InterviewAttachment[]
 }
 
 export interface Offer extends Entity {
@@ -155,37 +305,54 @@ export interface CandidateVersion extends Entity {
 }
 
 export const snapshotCandidate = (candidate: Candidate): CandidateSnapshot => ({
-  name: candidate.name,
-  role: candidate.role,
+  date: candidate.date,
+  recruiter: candidate.recruiter,
   recruiterId: candidate.recruiterId,
-  stage: candidate.stage,
-  interviewDate: candidate.interviewDate,
+  requirementId: candidate.requirementId,
+  roleId: candidate.roleId,
+  roleName: candidate.roleName,
+  client: candidate.client,
+  geo: candidate.geo,
+  spoc: candidate.spoc,
+  candidateName: candidate.candidateName,
+  emailId: candidate.emailId,
+  phoneNumber: candidate.phoneNumber,
+  cvToJdMatchPercentage: candidate.cvToJdMatchPercentage,
+  experience: candidate.experience,
+  currentCtc: candidate.currentCtc,
+  expectedCtc: candidate.expectedCtc,
+  noticePeriod: candidate.noticePeriod,
+  currentLocation: candidate.currentLocation,
+  preferredLocation: candidate.preferredLocation,
+  source: candidate.source,
+  referredBy: candidate.referredBy,
+  comments: candidate.comments,
+  cv: candidate.cv,
   cvFileName: candidate.cvFileName,
   cvFileSize: candidate.cvFileSize,
   cvFileType: candidate.cvFileType,
   cvUploadedAt: candidate.cvUploadedAt,
   cvFileId: candidate.cvFileId,
-  currentCtc: candidate.currentCtc,
-  expectedCtc: candidate.expectedCtc,
+  status: candidate.status,
+  sharedWithClient: candidate.sharedWithClient ?? false,
+  cvSubmissionDate: candidate.cvSubmissionDate,
+  clientFeedback: candidate.clientFeedback,
+  feedbackStatus: candidate.feedbackStatus,
+  feedbackReceivedDate: candidate.feedbackReceivedDate,
 })
 
 export const REQUIREMENT_STAGES: StatusOption[] = [
-  { value: 'open', label: 'Open', tone: 'gray' },
-  { value: 'sourcing', label: 'Sourcing', tone: 'orange' },
-  { value: 'interviewing', label: 'Interviewing', tone: 'blue' },
-  { value: 'offer', label: 'Offer stage', tone: 'purple' },
-  { value: 'closed', label: 'Closed', tone: 'green' },
-  { value: 'on_hold', label: 'On hold', tone: 'red' },
+  { value: 'open', label: stageLabel('open'), tone: 'gray' },
+  { value: 'closed', label: stageLabel('closed'), tone: 'green' },
+  { value: 'hold', label: stageLabel('hold'), tone: 'red' },
 ]
 
 export const CANDIDATE_STAGES: StatusOption[] = [
-  { value: 'screening', label: 'Screening', tone: 'gray' },
-  { value: 'submitted', label: 'Submitted', tone: 'blue' },
-  { value: 'interview', label: 'Interview', tone: 'orange' },
-  { value: 'offer', label: 'Offer', tone: 'purple' },
-  { value: 'hired', label: 'Hired', tone: 'green' },
-  { value: 'placed', label: 'Placed', tone: 'green' },
+  { value: 'new', label: 'New', tone: 'gray' },
+  { value: 'screening', label: 'Screening', tone: 'orange' },
+  { value: 'shortlisted', label: 'Shortlisted', tone: 'purple' },
   { value: 'rejected', label: 'Rejected', tone: 'red' },
+  { value: 'placed', label: 'Placed', tone: 'green' },
 ]
 
 export const SUBMISSION_STATUSES: StatusOption[] = [
@@ -199,10 +366,10 @@ export const SUBMISSION_STATUSES: StatusOption[] = [
 
 export const INTERVIEW_STATUSES: StatusOption[] = [
   { value: 'scheduled', label: 'Scheduled', tone: 'blue' },
+  { value: 'rescheduled', label: 'Rescheduled', tone: 'blue' },
   { value: 'completed', label: 'Completed', tone: 'green' },
+  { value: 'no_show', label: 'No Show', tone: 'orange' },
   { value: 'cancelled', label: 'Cancelled', tone: 'gray' },
-  { value: 'rescheduled', label: 'Rescheduled', tone: 'orange' },
-  { value: 'no_show', label: 'No show', tone: 'red' },
 ]
 
 export const INTERVIEW_ROUND_TYPES: StatusOption[] = [
@@ -307,9 +474,26 @@ const requirementSeeds = [
     title: 'Senior Data Engineer',
     client: 'Acme Bank',
     clientId: clientSeeds[0].id,
+    clientName: 'Acme Bank',
+    roleId: 'REQ-DE-001',
+    geo: 'Onshore',
+    spoc: 'Priya Nair',
+    roleOpenDate: daysFromToday(-18),
+    roleClosedDate: '',
+    priorityLevel: 'High',
+    accountManager: 'Jagdish',
+    dayRate: 650,
+    dayRateCurrency: 'GBP',
+    currencyConversionRate: 83,
+    vatGst: 18,
+    location: 'Mumbai',
+    modeOfWork: 'Hybrid',
+    employmentType: 'Contract',
+    contractDuration: '12 months',
+    numberOfPositions: 2,
     recruiterId: 'u-jagdish',
     openings: 2,
-    stage: 'interviewing',
+    stage: 'open',
     priority: 'high',
     targetDate: daysFromToday(21),
   }),
@@ -317,9 +501,26 @@ const requirementSeeds = [
     title: 'ML Engineer (GenAI)',
     client: 'Beta Insurance',
     clientId: clientSeeds[1].id,
+    clientName: 'Beta Insurance',
+    roleId: 'REQ-ML-002',
+    geo: 'Offshore',
+    spoc: 'Rohan Iyer',
+    roleOpenDate: daysFromToday(-12),
+    roleClosedDate: '',
+    priorityLevel: 'Critical',
+    accountManager: 'Soundarya',
+    dayRate: 720,
+    dayRateCurrency: 'GBP',
+    currencyConversionRate: 83,
+    vatGst: 18,
+    location: 'Pune',
+    modeOfWork: 'Remote',
+    employmentType: 'Contract',
+    contractDuration: '9 months',
+    numberOfPositions: 1,
     recruiterId: 'u-soundarya',
     openings: 1,
-    stage: 'sourcing',
+    stage: 'open',
     priority: 'critical',
     targetDate: daysFromToday(14),
   }),
@@ -327,6 +528,23 @@ const requirementSeeds = [
     title: 'Business Analyst',
     client: 'Gamma Capital',
     clientId: clientSeeds[2].id,
+    clientName: 'Gamma Capital',
+    roleId: 'REQ-BA-003',
+    geo: 'Onshore',
+    spoc: 'Anita Desai',
+    roleOpenDate: daysFromToday(-30),
+    roleClosedDate: '',
+    priorityLevel: 'Medium',
+    accountManager: 'Jagdish',
+    dayRate: 500,
+    dayRateCurrency: 'GBP',
+    currencyConversionRate: 83,
+    vatGst: 18,
+    location: 'Bengaluru',
+    modeOfWork: 'Onsite',
+    employmentType: 'Permanent',
+    contractDuration: '',
+    numberOfPositions: 3,
     recruiterId: 'u-jagdish',
     openings: 3,
     stage: 'open',
@@ -337,36 +555,137 @@ const requirementSeeds = [
 
 export const useRequirements = createCollection<Requirement>('recruitment.requirements', requirementSeeds)
 
+const recruiterSeeds = [
+  seedItem<Recruiter>({ name: 'Rakshith', userId: undefined }),
+  seedItem<Recruiter>({ name: 'Jagdish', userId: 'u-jagdish' }),
+  seedItem<Recruiter>({ name: 'Soundarya', userId: 'u-soundarya' }),
+]
+
+export const useRecruiters = createCollection<Recruiter>('recruitment.recruiters', recruiterSeeds)
+
 const candidateSeeds = [
   seedItem<Candidate>({
-    name: 'Maya Shah',
-    role: 'Senior Backend Engineer',
+    date: daysFromToday(0),
+    recruiter: 'Soundarya',
     recruiterId: 'u-soundarya',
-    stage: 'screening',
-    interviewDate: daysFromToday(5),
+    requirementId: requirementSeeds[0].id,
+    candidateName: 'Maya Shah',
+    emailId: 'maya.shah@example.com',
+    phoneNumber: '+91 98765 20001',
+    cvToJdMatchPercentage: '92',
+    experience: '8 years',
+    currentCtc: '18',
+    expectedCtc: '24',
+    noticePeriod: '30 days',
+    currentLocation: 'Mumbai',
+    preferredLocation: 'Mumbai',
+    source: 'Naukri Direct',
+    comments: 'Strong backend and cloud profile.',
+    status: 'screening',
     cvFileName: 'Maya Shah CV.pdf',
-    currentCtc: 18,
-    expectedCtc: 24,
+    sharedWithClient: true,
+    cvSubmissionDate: daysFromToday(-8),
+    clientFeedback: 'Strong fit; please arrange an interview.',
+    feedbackStatus: 'received',
+    feedbackReceivedDate: daysFromToday(-3),
   }),
   seedItem<Candidate>({
-    name: 'Arjun Mehta',
-    role: 'Product Designer',
+    date: daysFromToday(-1),
+    recruiter: 'Jagdish',
     recruiterId: 'u-jagdish',
-    stage: 'interview',
-    interviewDate: daysFromToday(2),
+    requirementId: requirementSeeds[2].id,
+    candidateName: 'Arjun Mehta',
+    emailId: 'arjun.mehta@example.com',
+    phoneNumber: '+91 98765 20002',
+    cvToJdMatchPercentage: '78',
+    experience: '6 years',
+    currentCtc: '14',
+    expectedCtc: '20',
+    noticePeriod: '45 days',
+    currentLocation: 'Bengaluru',
+    preferredLocation: 'Bengaluru',
+    source: 'Referral',
+    referredBy: 'Priya Nair',
+    comments: 'Referral from client network.',
+    status: 'shortlisted',
     cvFileName: 'Arjun Mehta CV.pdf',
-    currentCtc: 14,
-    expectedCtc: 20,
+    sharedWithClient: true,
+    cvSubmissionDate: daysFromToday(-12),
+    clientFeedback: '',
+    feedbackStatus: 'awaiting',
   }),
   seedItem<Candidate>({
-    name: 'Neha Kapoor',
-    role: 'Data Analyst',
-    recruiterId: 'u-soundarya',
-    stage: 'offer',
-    interviewDate: daysFromToday(10),
+    date: daysFromToday(-2),
+    recruiter: 'Rakshith',
+    recruiterId: 'u-rakshith',
+    requirementId: requirementSeeds[1].id,
+    candidateName: 'Neha Kapoor',
+    emailId: 'neha.kapoor@example.com',
+    phoneNumber: '+91 98765 20003',
+    cvToJdMatchPercentage: '88',
+    experience: '5',
+    currentCtc: '12',
+    expectedCtc: '16',
+    noticePeriod: 'Immediate',
+    currentLocation: 'Pune',
+    preferredLocation: 'Remote',
+    source: 'LinkedIn Job Post',
+    comments: 'Strong SQL and analytics profile.',
+    status: 'new',
     cvFileName: 'Neha Kapoor CV.pdf',
-    currentCtc: 12,
-    expectedCtc: 16,
+    sharedWithClient: true,
+    cvSubmissionDate: daysFromToday(-2),
+    clientFeedback: 'Profile shortlisted for technical review.',
+    feedbackStatus: 'shortlisted',
+    feedbackReceivedDate: daysFromToday(-1),
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-4), recruiter: 'Rakshith', recruiterId: 'u-rakshith', requirementId: requirementSeeds[0].id,
+    candidateName: 'Isha Verma', emailId: 'isha.verma@example.com', phoneNumber: '+91 98765 20004', cvToJdMatchPercentage: '84', experience: '7 years',
+    currentCtc: '16', expectedCtc: '21', noticePeriod: '30 days', currentLocation: 'Mumbai', preferredLocation: 'Mumbai', source: 'LinkedIn Direct', comments: 'Data engineering profile.', status: 'screening', cvFileName: 'Isha Verma CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-18), clientFeedback: '', feedbackStatus: 'awaiting',
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-7), recruiter: 'Jagdish', recruiterId: 'u-jagdish', requirementId: requirementSeeds[1].id,
+    candidateName: 'Kabir Rao', emailId: 'kabir.rao@example.com', phoneNumber: '+91 98765 20005', cvToJdMatchPercentage: '91', experience: '6 years',
+    currentCtc: '15', expectedCtc: '19', noticePeriod: '60 days', currentLocation: 'Pune', preferredLocation: 'Remote', source: 'Naukri Direct', comments: 'GenAI experience.', status: 'shortlisted', cvFileName: 'Kabir Rao CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-6), clientFeedback: 'Good technical depth.', feedbackStatus: 'received', feedbackReceivedDate: daysFromToday(-2),
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-9), recruiter: 'Soundarya', recruiterId: 'u-soundarya', requirementId: requirementSeeds[2].id,
+    candidateName: 'Tara Nair', emailId: 'tara.nair@example.com', phoneNumber: '+91 98765 20006', cvToJdMatchPercentage: '75', experience: '5 years',
+    currentCtc: '11', expectedCtc: '15', noticePeriod: '30 days', currentLocation: 'Bengaluru', preferredLocation: 'Hybrid', source: 'Referral', comments: 'Business analysis profile.', status: 'shortlisted', cvFileName: 'Tara Nair CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-7), clientFeedback: 'Proceed to interview.', feedbackStatus: 'shortlisted', feedbackReceivedDate: daysFromToday(-4),
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-12), recruiter: 'Rakshith', recruiterId: 'u-rakshith', requirementId: requirementSeeds[0].id,
+    candidateName: 'Dev Singh', emailId: 'dev.singh@example.com', phoneNumber: '+91 98765 20007', cvToJdMatchPercentage: '68', experience: '4 years',
+    currentCtc: '10', expectedCtc: '14', noticePeriod: '45 days', currentLocation: 'Delhi', preferredLocation: 'Mumbai', source: 'Database', comments: 'Developing profile.', status: 'rejected', cvFileName: 'Dev Singh CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-10), clientFeedback: 'Not enough cloud experience.', feedbackStatus: 'rejected', feedbackReceivedDate: daysFromToday(-8),
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-15), recruiter: 'Jagdish', recruiterId: 'u-jagdish', requirementId: requirementSeeds[1].id,
+    candidateName: 'Riya Kapoor', emailId: 'riya.kapoor@example.com', phoneNumber: '+91 98765 20008', cvToJdMatchPercentage: '82', experience: '6 years',
+    currentCtc: '14', expectedCtc: '18', noticePeriod: '30 days', currentLocation: 'Pune', preferredLocation: 'Pune', source: 'LinkedIn Job Post', comments: 'ML delivery experience.', status: 'screening', cvFileName: 'Riya Kapoor CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-20), clientFeedback: 'Feedback pending from hiring manager.', feedbackStatus: 'delayed',
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-20), recruiter: 'Soundarya', recruiterId: 'u-soundarya', requirementId: requirementSeeds[2].id,
+    candidateName: 'Omar Khan', emailId: 'omar.khan@example.com', phoneNumber: '+91 98765 20009', cvToJdMatchPercentage: '79', experience: '8 years',
+    currentCtc: '17', expectedCtc: '22', noticePeriod: '90 days', currentLocation: 'Bengaluru', preferredLocation: 'Bengaluru', source: 'Naukri Job Post', comments: 'Stakeholder management strong.', status: 'screening', cvFileName: 'Omar Khan CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-3), clientFeedback: '', feedbackStatus: 'awaiting',
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-24), recruiter: 'Rakshith', recruiterId: 'u-rakshith', requirementId: requirementSeeds[1].id,
+    candidateName: 'Pooja Das', emailId: 'pooja.das@example.com', phoneNumber: '+91 98765 20010', cvToJdMatchPercentage: '86', experience: '5 years',
+    currentCtc: '13', expectedCtc: '17', noticePeriod: '30 days', currentLocation: 'Pune', preferredLocation: 'Remote', source: 'CV Library Direct', comments: 'NLP projects.', status: 'new', cvFileName: 'Pooja Das CV.pdf',
+    sharedWithClient: false,
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-28), recruiter: 'Jagdish', recruiterId: 'u-jagdish', requirementId: requirementSeeds[0].id,
+    candidateName: 'Vikram Pillai', emailId: 'vikram.pillai@example.com', phoneNumber: '+91 98765 20011', cvToJdMatchPercentage: '73', experience: '9 years',
+    currentCtc: '20', expectedCtc: '26', noticePeriod: '60 days', currentLocation: 'Mumbai', preferredLocation: 'Mumbai', source: 'Database', comments: 'Senior platform profile.', status: 'screening', cvFileName: 'Vikram Pillai CV.pdf',
+    sharedWithClient: false,
   }),
 ]
 
@@ -376,7 +695,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[0].id,
     requirementId: requirementSeeds[0].id,
-    clientId: requirementSeeds[0].clientId,
+    clientId: requirementSeeds[0].clientId ?? '',
     recruiterId: 'u-soundarya',
     submittedOn: daysFromToday(-12),
     status: 'interview_scheduled',
@@ -386,7 +705,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[1].id,
     requirementId: requirementSeeds[0].id,
-    clientId: requirementSeeds[0].clientId,
+    clientId: requirementSeeds[0].clientId ?? '',
     recruiterId: 'u-jagdish',
     submittedOn: daysFromToday(-9),
     status: 'client_review',
@@ -396,7 +715,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[2].id,
     requirementId: requirementSeeds[1].id,
-    clientId: requirementSeeds[1].clientId,
+    clientId: requirementSeeds[1].clientId ?? '',
     recruiterId: 'u-soundarya',
     submittedOn: daysFromToday(-7),
     status: 'shortlisted',
@@ -406,7 +725,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[0].id,
     requirementId: requirementSeeds[1].id,
-    clientId: requirementSeeds[1].clientId,
+    clientId: requirementSeeds[1].clientId ?? '',
     recruiterId: 'u-soundarya',
     submittedOn: daysFromToday(-5),
     status: 'on_hold',
@@ -416,7 +735,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[1].id,
     requirementId: requirementSeeds[2].id,
-    clientId: requirementSeeds[2].clientId,
+    clientId: requirementSeeds[2].clientId ?? '',
     recruiterId: 'u-jagdish',
     submittedOn: daysFromToday(-4),
     status: 'rejected',
@@ -426,7 +745,7 @@ export const useSubmissions = createCollection<Submission>('recruitment.submissi
   seedItem<Submission>({
     candidateId: candidateSeeds[2].id,
     requirementId: requirementSeeds[2].id,
-    clientId: requirementSeeds[2].clientId,
+    clientId: requirementSeeds[2].clientId ?? '',
     recruiterId: 'u-soundarya',
     submittedOn: daysFromToday(-2),
     status: 'submitted',
@@ -439,76 +758,106 @@ const submissionSeeds = useSubmissions.getState().items
 
 export const useInterviews = createCollection<Interview>('recruitment.interviews', [
   seedItem<Interview>({
-    submissionId: submissionSeeds[0].id,
+    candidateId: submissionSeeds[0].candidateId,
+    requirementId: submissionSeeds[0].requirementId,
     round: 1,
     roundType: 'technical',
     mode: 'video',
     scheduledAt: `${daysFromToday(0)}T10:30:00`,
-    interviewers: ['u-soundarya', 'u-coo'],
+    duration: 60,
+    interviewers: ['Soundarya', 'Ravi Kumar'],
+    interviewPanelName: 'Technical Panel A',
     status: 'scheduled',
     outcome: 'pending',
     feedback: '',
+    commentSection: 'Technical fundamentals to be assessed.',
     recruiterId: 'u-soundarya',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
   }),
   seedItem<Interview>({
-    submissionId: submissionSeeds[1].id,
+    candidateId: submissionSeeds[1].candidateId,
+    requirementId: submissionSeeds[1].requirementId,
     round: 1,
     roundType: 'hr',
     mode: 'phone',
     scheduledAt: `${daysFromToday(2)}T14:00:00`,
-    interviewers: ['u-jagdish'],
-    status: 'scheduled',
+    duration: 45,
+    interviewers: ['Jagdish', 'Priya Nair'],
+    interviewPanelName: 'HR Panel',
+    status: 'rescheduled',
     outcome: 'pending',
     feedback: '',
+    commentSection: 'Awaiting hiring manager availability.',
     recruiterId: 'u-jagdish',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
   }),
   seedItem<Interview>({
-    submissionId: submissionSeeds[2].id,
-    round: 1,
+    candidateId: submissionSeeds[2].candidateId,
+    requirementId: submissionSeeds[2].requirementId,
+    round: 2,
     roundType: 'technical',
     mode: 'video',
     scheduledAt: `${daysFromToday(-1)}T11:00:00`,
-    interviewers: ['u-soundarya', 'u-ceo'],
+    duration: 60,
+    interviewers: ['Soundarya', 'Anita Shah', 'Vikram Rao'],
+    interviewPanelName: 'Engineering Panel',
     status: 'completed',
     outcome: 'passed',
-    feedback: '',
+    feedback: 'Strong technical discussion.',
+    commentSection: 'Candidate requested a later slot; completed successfully.',
     recruiterId: 'u-soundarya',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
   }),
   seedItem<Interview>({
-    submissionId: submissionSeeds[3].id,
+    candidateId: submissionSeeds[3].candidateId,
+    requirementId: submissionSeeds[3].requirementId,
     round: 1,
     roundType: 'managerial',
     mode: 'in_person',
     scheduledAt: `${daysFromToday(5)}T15:30:00`,
-    interviewers: ['u-soundarya', 'u-coo'],
-    status: 'scheduled',
+    duration: 45,
+    interviewers: ['Soundarya', 'Rohan Iyer'],
+    interviewPanelName: 'Leadership Panel',
+    status: 'no_show',
     outcome: 'pending',
     feedback: '',
+    commentSection: 'Candidate did not join.',
     recruiterId: 'u-soundarya',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
   }),
   seedItem<Interview>({
-    submissionId: submissionSeeds[4].id,
+    candidateId: submissionSeeds[4].candidateId,
+    requirementId: submissionSeeds[4].requirementId,
     round: 1,
     roundType: 'hr',
     mode: 'video',
     scheduledAt: `${daysFromToday(-3)}T09:00:00`,
-    interviewers: ['u-jagdish'],
+    duration: 30,
+    interviewers: ['Jagdish', 'Priya Nair'],
+    interviewPanelName: 'Client HR Panel',
     status: 'completed',
     outcome: 'failed',
-    feedback: 'Candidate lacked required stakeholder experience.',
+    feedback: 'Lacked required stakeholder experience.',
+    commentSection: 'Candidate lacked required stakeholder experience.',
     recruiterId: 'u-jagdish',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
   }),
   seedItem<Interview>({
-    submissionId: submissionSeeds[5].id,
+    candidateId: submissionSeeds[5].candidateId,
+    requirementId: submissionSeeds[5].requirementId,
     round: 1,
     roundType: 'client_final',
     mode: 'video',
     scheduledAt: `${daysFromToday(9)}T16:00:00`,
-    interviewers: ['u-soundarya', 'Priya Nair'],
-    status: 'rescheduled',
+    duration: 90,
+    interviewers: ['Soundarya', 'Priya Nair', 'Anita Desai'],
+    interviewPanelName: 'Client Final Panel',
+    status: 'cancelled',
     outcome: 'pending',
     feedback: '',
+    commentSection: 'Candidate withdrew from process.',
     recruiterId: 'u-soundarya',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
   }),
 ])
 
@@ -517,7 +866,7 @@ export const useOffers = createCollection<Offer>('recruitment.offers', [
     submissionId: submissionSeeds[0].id,
     candidateId: candidateSeeds[0].id,
     requirementId: requirementSeeds[0].id,
-    clientId: requirementSeeds[0].clientId,
+    clientId: requirementSeeds[0].clientId ?? '',
     recruiterId: 'u-soundarya',
     offerDate: daysFromToday(-8),
     offeredCtc: 26,
@@ -531,7 +880,7 @@ export const useOffers = createCollection<Offer>('recruitment.offers', [
     submissionId: submissionSeeds[1].id,
     candidateId: candidateSeeds[1].id,
     requirementId: requirementSeeds[0].id,
-    clientId: requirementSeeds[0].clientId,
+    clientId: requirementSeeds[0].clientId ?? '',
     recruiterId: 'u-jagdish',
     offerDate: daysFromToday(-3),
     offeredCtc: 22,
@@ -545,7 +894,7 @@ export const useOffers = createCollection<Offer>('recruitment.offers', [
     submissionId: submissionSeeds[2].id,
     candidateId: candidateSeeds[2].id,
     requirementId: requirementSeeds[1].id,
-    clientId: requirementSeeds[1].clientId,
+    clientId: requirementSeeds[1].clientId ?? '',
     recruiterId: 'u-soundarya',
     offerDate: daysFromToday(-18),
     offeredCtc: 18,
@@ -559,7 +908,7 @@ export const useOffers = createCollection<Offer>('recruitment.offers', [
     submissionId: submissionSeeds[3].id,
     candidateId: candidateSeeds[0].id,
     requirementId: requirementSeeds[1].id,
-    clientId: requirementSeeds[1].clientId,
+    clientId: requirementSeeds[1].clientId ?? '',
     recruiterId: 'u-soundarya',
     offerDate: daysFromToday(-25),
     offeredCtc: 27,
@@ -573,7 +922,7 @@ export const useOffers = createCollection<Offer>('recruitment.offers', [
     submissionId: submissionSeeds[5].id,
     candidateId: candidateSeeds[2].id,
     requirementId: requirementSeeds[2].id,
-    clientId: requirementSeeds[2].clientId,
+    clientId: requirementSeeds[2].clientId ?? '',
     recruiterId: 'u-soundarya',
     offerDate: daysFromToday(-1),
     offeredCtc: 17,
@@ -660,24 +1009,102 @@ const reconcileRecruitmentLinks = () => {
         const oldClients = itemsFor('opshub:recruitment.clients') as Client[]
         const oldRequirements = itemsFor('opshub:recruitment.requirements') as Requirement[]
         const oldSubmissions = itemsFor('opshub:recruitment.submissions') as Submission[]
-        const oldInterviews = itemsFor('opshub:recruitment.interviews') as Interview[]
+        const oldInterviews = itemsFor('opshub:recruitment.interviews') as Array<Interview & { submissionId?: string }>
         const oldOffers = itemsFor('opshub:recruitment.offers') as Offer[]
 
-        const candidateNames = new Set(seedCandidates.map((item) => item.name))
+        const candidateNames = new Set(seedCandidates.map((item) => item.candidateName || item.name))
         const clientNames = new Set(seedClients.map((item) => item.companyName))
         const requirementTitles = new Set(seedRequirements.map((item) => item.title))
-        const keptCandidates = oldCandidates.filter((item) => !candidateNames.has(item.name))
+        const convertCandidate = (item: Candidate & Record<string, unknown>): Candidate => {
+          const legacyCv = {
+            fileName: item.cvFileName || (item as unknown as { cv?: { fileName?: string } }).cv?.fileName || '',
+            fileSize: item.cvFileSize,
+            fileType: item.cvFileType,
+            uploadedAt: item.cvUploadedAt,
+            fileId: item.cvFileId,
+          }
+          const recruiterName = item.recruiter || (item.recruiterId === 'u-jagdish' ? 'Jagdish' : item.recruiterId === 'u-soundarya' ? 'Soundarya' : 'Rakshith')
+          return {
+            ...item,
+            date: item.date || item.interviewDate || new Date().toISOString().slice(0, 10),
+            recruiter: recruiterName,
+            recruiterId: item.recruiterId || '',
+            requirementId: item.requirementId || undefined,
+            candidateName: item.candidateName || item.name || '',
+            emailId: item.emailId || (item as unknown as { email?: string }).email || '',
+            phoneNumber: item.phoneNumber || (item as unknown as { phone?: string }).phone || '',
+            cvToJdMatchPercentage: item.cvToJdMatchPercentage || '',
+            experience: item.experience || (item as unknown as { experienceYears?: string | number }).experienceYears?.toString() || '',
+            currentCtc: item.currentCtc?.toString() || '',
+            expectedCtc: item.expectedCtc?.toString() || '',
+            noticePeriod: item.noticePeriod || '',
+            currentLocation: item.currentLocation || (item as unknown as { location?: string }).location || '',
+            preferredLocation: item.preferredLocation || '',
+            source: item.source || '',
+            referredBy: item.referredBy || '',
+            comments: item.comments || (item as unknown as { notes?: string }).notes || '',
+            cv: legacyCv.fileName ? legacyCv : item.cv,
+            cvFileName: legacyCv.fileName,
+            cvFileSize: legacyCv.fileSize,
+            cvFileType: legacyCv.fileType,
+            cvUploadedAt: legacyCv.uploadedAt,
+            cvFileId: legacyCv.fileId,
+            status: item.status || 'new',
+          }
+        }
+        const keptCandidates = oldCandidates
+          .filter((item) => !candidateNames.has(item.candidateName || item.name))
+          .map((item) => convertCandidate(item as Candidate & Record<string, unknown>))
         const keptClients = oldClients.filter((item) => !clientNames.has(item.companyName))
-        const keptRequirements = oldRequirements.filter((item) => !requirementTitles.has(item.title))
+        const convertRequirement = (item: Requirement, index: number): Requirement => {
+          const oldStage = String((item as unknown as { status?: string }).status ?? item.stage ?? 'open').toLowerCase()
+          const stage: Requirement['stage'] =
+            oldStage === 'closed' || oldStage === 'filled' ? 'closed'
+              : oldStage === 'on_hold' || oldStage === 'hold' ? 'hold'
+                : 'open'
+          const oldPriority = String((item as unknown as { priority?: string }).priority ?? item.priorityLevel ?? 'medium').toLowerCase()
+          const priorityLevel: Requirement['priorityLevel'] =
+            oldPriority === 'urgent' || oldPriority === 'critical' ? 'Critical'
+              : oldPriority === 'high' ? 'High'
+                : 'Medium'
+          const roleId = item.roleId || `REQ-MIG-${String(index + 1).padStart(3, '0')}`
+          const clientName = item.clientName || item.client || ''
+          const numberOfPositions = item.numberOfPositions ?? (item as unknown as { openings?: number }).openings ?? 1
+          return {
+            ...item,
+            roleId,
+            clientName,
+            roleOpenDate: item.roleOpenDate || item.targetDate || new Date().toISOString().slice(0, 10),
+            roleClosedDate: item.roleClosedDate || '',
+            priorityLevel,
+            location: item.location,
+            numberOfPositions,
+            stage,
+            openings: Number(numberOfPositions),
+          }
+        }
+        const keptRequirements = oldRequirements
+          .filter((item) => !requirementTitles.has(item.title))
+          .map(convertRequirement)
+        const migratedRoleIds = new Set(keptRequirements.map((item) => item.roleId))
+        keptRequirements.forEach((item, index) => {
+          if (Array.from(migratedRoleIds).filter((roleId) => roleId === item.roleId).length > 1) {
+            item.roleId = `${item.roleId}-${index + 1}`
+          }
+        })
 
         const rebuiltCandidates = [...seedCandidates, ...keptCandidates]
         const rebuiltClients = [...seedClients, ...keptClients]
-        const rebuiltRequirements = [...seedRequirements, ...keptRequirements]
+        const rebuiltRequirements = [
+          ...seedRequirements.map((item) => ({ ...item, clientName: item.clientName || item.client })),
+          ...keptRequirements.filter((item) =>
+            !item.clientId || rebuiltClients.some((client) => String(client.id) === String(item.clientId))),
+        ]
         useCandidates.setState({ items: rebuiltCandidates })
         useClients.setState({ items: rebuiltClients })
         useRequirements.setState({ items: rebuiltRequirements })
 
-        const oldSeedCandidateIds = new Set(oldCandidates.filter((item) => candidateNames.has(item.name)).map((item) => String(item.id)))
+        const oldSeedCandidateIds = new Set(oldCandidates.filter((item) => candidateNames.has(item.candidateName || item.name)).map((item) => String(item.id)))
         const oldSeedRequirementIds = new Set(oldRequirements.filter((item) => requirementTitles.has(item.title)).map((item) => String(item.id)))
         const oldSeedSubmissionIds = new Set(
           oldSubmissions
@@ -691,13 +1118,46 @@ const reconcileRecruitmentLinks = () => {
           && rebuiltClients.some((client) => String(client.id) === String(item.clientId)))
         const rebuiltSubmissions = [...seedSubmissions, ...keptSubmissions]
         useSubmissions.setState({ items: rebuiltSubmissions })
-        useInterviews.setState({
-          items: [
-            ...seedInterviews,
-            ...oldInterviews.filter((item) => !oldSeedSubmissionIds.has(String(item.submissionId))
-              && rebuiltSubmissions.some((submission) => String(submission.id) === String(item.submissionId))),
-          ],
-        })
+        const convertedOldInterviews = oldInterviews
+          .filter((item) => !oldSeedSubmissionIds.has(String(item.submissionId))
+            && rebuiltSubmissions.some((submission) => String(submission.id) === String(item.submissionId)))
+          .map((item) => {
+            const legacy = item as unknown as Record<string, unknown>
+            const oldStatus = String(legacy.status ?? '').toLowerCase()
+            let status: Interview['status'] = 'scheduled'
+            if (oldStatus === 'rescheduled') status = 'rescheduled'
+            else if (oldStatus === 'no_show') status = 'no_show'
+            else if (oldStatus === 'cancelled' || oldStatus === 'drop') status = 'cancelled'
+            else if (['select', 'reject', 'on_hold'].includes(oldStatus)) status = oldStatus === 'reject' ? 'completed' : 'scheduled'
+            const oldOutcome = String(legacy.outcome ?? '').toLowerCase()
+            const outcome: Interview['outcome'] = oldOutcome === 'passed' ? 'passed' : oldOutcome === 'failed' || oldStatus === 'reject' ? 'failed' : 'pending'
+            const names = Array.isArray(legacy.interviewers)
+              ? legacy.interviewers.map(String)
+              : Array.isArray(legacy.panelMembers)
+                ? (legacy.panelMembers as Array<{ name?: string }>).map((member) => String(member.name ?? '')).filter(Boolean)
+                : []
+            const submission = rebuiltSubmissions.find((row) => String(row.id) === String(item.submissionId))
+            const legacyRound = String(legacy.round ?? legacy.roundStage ?? '').toLowerCase()
+            const round = legacyRound === 'l1' ? 1 : legacyRound === 'l2' ? 2 : Number(legacy.round ?? 1)
+            const roundType = legacyRound === 'technical' ? 'technical' : legacyRound === 'managerial' ? 'managerial' : legacyRound === 'client' ? 'client_final' : legacy.roundType
+            return {
+              ...item,
+              candidateId: submission?.candidateId ?? '',
+              requirementId: submission?.requirementId ?? '',
+              round: Number.isFinite(round) && round > 0 ? round : 1,
+              roundType: roundType === 'hr' || roundType === 'technical' || roundType === 'managerial' || roundType === 'client_final' ? roundType : 'hr',
+              mode: legacy.mode === 'phone' || legacy.mode === 'in_person' ? legacy.mode : 'video',
+              interviewers: names,
+              status,
+              outcome,
+              feedback: String(legacy.feedback ?? ''),
+              interviewPanelName: String(legacy.interviewPanelName ?? legacy.panelName ?? 'Interview panel'),
+              commentSection: String(legacy.commentSection ?? legacy.feedback ?? ''),
+              duration: Number(legacy.duration ?? 60),
+              meetingLink: String(legacy.meetingLink ?? ''),
+            } as Interview
+          })
+        useInterviews.setState({ items: [...seedInterviews, ...convertedOldInterviews] })
         useOffers.setState({
           items: [
             ...seedOffers,
@@ -715,12 +1175,15 @@ const reconcileRecruitmentLinks = () => {
   }
 
   const unresolved =
-    requirements.some((item) => !clients.some((client) => String(client.id) === String(item.clientId)))
+    requirements.some((item) =>
+      Boolean(item.clientId) && !clients.some((client) => String(client.id) === String(item.clientId)))
     || submissions.some((item) =>
       !candidates.some((candidate) => String(candidate.id) === String(item.candidateId))
       || !requirements.some((requirement) => String(requirement.id) === String(item.requirementId))
-      || !clients.some((client) => String(client.id) === String(item.clientId)))
-    || interviews.some((item) => !submissions.some((submission) => String(submission.id) === String(item.submissionId)))
+      || (Boolean(item.clientId) && !clients.some((client) => String(client.id) === String(item.clientId))))
+    || interviews.some((item) =>
+      !candidates.some((candidate) => String(candidate.id) === String(item.candidateId))
+      || !requirements.some((requirement) => String(requirement.id) === String(item.requirementId)))
     || offers.some((item) =>
       !submissions.some((submission) => String(submission.id) === String(item.submissionId))
       || !candidates.some((candidate) => String(candidate.id) === String(item.candidateId))
@@ -737,7 +1200,7 @@ const reconcileRecruitmentLinks = () => {
     ...seedRequirements,
     ...requirements.filter((item) =>
       !seedIds(seedRequirements).has(String(item.id))
-      && rebuiltClients.some((client) => String(client.id) === String(item.clientId))),
+      && (!item.clientId || rebuiltClients.some((client) => String(client.id) === String(item.clientId)))),
   ]
   useCandidates.setState({ items: rebuiltCandidates })
   useClients.setState({ items: rebuiltClients })
@@ -758,7 +1221,8 @@ const reconcileRecruitmentLinks = () => {
       ...seedInterviews,
       ...interviews.filter((item) =>
         !seedIds(seedInterviews).has(String(item.id))
-        && rebuiltSubmissions.some((submission) => String(submission.id) === String(item.submissionId))),
+        && rebuiltCandidates.some((candidate) => String(candidate.id) === String(item.candidateId))
+        && rebuiltRequirements.some((requirement) => String(requirement.id) === String(item.requirementId))),
     ],
   })
   useOffers.setState({

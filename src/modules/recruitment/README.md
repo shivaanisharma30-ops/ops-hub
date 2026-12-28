@@ -12,7 +12,7 @@ Start here:
 - [ ] Client Database
 - [x] Requirement Tracker (example, extend it: add a form, link to client)
 - [ ] Candidate Submission Tracker: client-wise history, block duplicate submissions
-- [ ] Interview Tracker: schedule, feedback, status
+- [ ] Interview Tracker: scheduling, panel details, comments and status
 - [ ] Offer & Joining Tracker: CTC, offer status, joining date, documents (restricted)
 - [ ] Recruiter Dashboard & Reports
 - [ ] Excel import/export, advanced filters, CV versions
@@ -25,8 +25,21 @@ Joining dates: push them into central reminders with `useReminders.getState().ad
 
 ## Candidate CV storage
 
-Candidate CV files are stored only in this user's browser IndexedDB until a real backend exists. Candidate records keep only file metadata (`cvFileName`, `cvFileSize`, `cvFileType`, `cvUploadedAt`, `cvFileId`) and CV bytes are not stored in localStorage.
+Candidate CV files are stored only in this user's browser IndexedDB until a real backend exists. Candidate records keep CV metadata in the `cv` field (and compatibility `cvFile*` fields) and CV bytes are not stored in localStorage.
 
 ## Offer documents
 
 Candidate CVs, offer letters and NDAs are stored only in the user's browser until a real back end exists. Records keep file metadata in recruitment data and file contents in IndexedDB; contents are not stored in localStorage.
+
+## Interview attachments
+
+Interview screenshots, recordings and transcripts are stored only in the user's browser until a real back end exists. Records keep attachment metadata in recruitment data and file contents in IndexedDB; contents are not stored in localStorage.
+
+## Reports
+
+- Overview dashboard
+- Weekly CV Sourcing
+- Role-wise CV Submission
+- Client Feedback Tracker
+
+Candidate records include client submission fields: `sharedWithClient`, `cvSubmissionDate`, `clientFeedback`, `feedbackStatus`, and `feedbackReceivedDate`.
