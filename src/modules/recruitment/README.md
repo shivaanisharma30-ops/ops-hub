@@ -34,3 +34,12 @@ Candidate CVs, offer letters and NDAs are stored only in the user's browser unti
 ## Interview attachments
 
 Interview screenshots, recordings and transcripts are stored only in the user's browser until a real back end exists. Records keep attachment metadata in recruitment data and file contents in IndexedDB; contents are not stored in localStorage.
+
+## Reports
+
+- Overview dashboard
+- Weekly CV Sourcing
+- Role-wise CV Submission
+- Client Feedback Tracker
+
+Candidate records include client submission fields: `sharedWithClient`, `cvSubmissionDate`, `clientFeedback`, `feedbackStatus`, and `feedbackReceivedDate`.

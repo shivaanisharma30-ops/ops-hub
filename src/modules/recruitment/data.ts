@@ -2,7 +2,7 @@ import type { Entity, StatusOption } from '@/core/types'
 import { createCollection, seedItem } from '@/core/store/createCollection'
 import { daysFromToday } from '@/core/utils'
 
-const RECRUITMENT_DATA_VERSION = 6
+const RECRUITMENT_DATA_VERSION = 7
 const RECRUITMENT_DATA_VERSION_KEY = 'opshub:recruitment.dataVersion'
 const RECRUITMENT_MIGRATION_KEY = 'opshub:recruitment.migration.v1'
 const RECRUITMENT_STORAGE_KEYS = [
@@ -75,7 +75,10 @@ const migrateRecruitmentStorage = () => {
         return result
       }, {})
       window.localStorage.setItem(RECRUITMENT_MIGRATION_KEY, JSON.stringify(savedData))
-      RECRUITMENT_STORAGE_KEYS.forEach((key) => window.localStorage.removeItem(key))
+      RECRUITMENT_STORAGE_KEYS.forEach((key) => {
+        if (key === 'opshub:recruitment.candidates') return
+        window.localStorage.removeItem(key)
+      })
     }
     window.localStorage.setItem(RECRUITMENT_DATA_VERSION_KEY, String(RECRUITMENT_DATA_VERSION))
   }
@@ -173,6 +176,11 @@ export interface Candidate extends Entity {
   cvUploadedAt?: string
   cvFileId?: string
   status: 'new' | 'screening' | 'shortlisted' | 'rejected' | 'placed'
+  sharedWithClient: boolean
+  cvSubmissionDate?: string
+  clientFeedback?: string
+  feedbackStatus?: 'awaiting' | 'received' | 'shortlisted' | 'rejected' | 'delayed'
+  feedbackReceivedDate?: string
   /** @deprecated Migrated to candidateName. */
   name?: string
   /** @deprecated Migrated to roleName/requirement. */
@@ -197,6 +205,14 @@ export interface Recruiter extends Entity {
   name: string
   userId?: string
 }
+
+export interface RecruitmentSettings extends Entity {
+  feedbackDelayDays: number
+}
+
+export const useRecruitmentSettings = createCollection<RecruitmentSettings>('recruitment.settings', [
+  seedItem<RecruitmentSettings>({ feedbackDelayDays: 5 }),
+])
 
 export interface Submission extends Entity {
   candidateId: string
@@ -304,6 +320,11 @@ export const snapshotCandidate = (candidate: Candidate): CandidateSnapshot => ({
   cvUploadedAt: candidate.cvUploadedAt,
   cvFileId: candidate.cvFileId,
   status: candidate.status,
+  sharedWithClient: candidate.sharedWithClient ?? false,
+  cvSubmissionDate: candidate.cvSubmissionDate,
+  clientFeedback: candidate.clientFeedback,
+  feedbackStatus: candidate.feedbackStatus,
+  feedbackReceivedDate: candidate.feedbackReceivedDate,
 })
 
 export const REQUIREMENT_STAGES: StatusOption[] = [
@@ -548,6 +569,11 @@ const candidateSeeds = [
     comments: 'Strong backend and cloud profile.',
     status: 'screening',
     cvFileName: 'Maya Shah CV.pdf',
+    sharedWithClient: true,
+    cvSubmissionDate: daysFromToday(-8),
+    clientFeedback: 'Strong fit; please arrange an interview.',
+    feedbackStatus: 'received',
+    feedbackReceivedDate: daysFromToday(-3),
   }),
   seedItem<Candidate>({
     date: daysFromToday(-1),
@@ -569,6 +595,10 @@ const candidateSeeds = [
     comments: 'Referral from client network.',
     status: 'shortlisted',
     cvFileName: 'Arjun Mehta CV.pdf',
+    sharedWithClient: true,
+    cvSubmissionDate: daysFromToday(-12),
+    clientFeedback: '',
+    feedbackStatus: 'awaiting',
   }),
   seedItem<Candidate>({
     date: daysFromToday(-2),
@@ -589,6 +619,59 @@ const candidateSeeds = [
     comments: 'Strong SQL and analytics profile.',
     status: 'new',
     cvFileName: 'Neha Kapoor CV.pdf',
+    sharedWithClient: true,
+    cvSubmissionDate: daysFromToday(-2),
+    clientFeedback: 'Profile shortlisted for technical review.',
+    feedbackStatus: 'shortlisted',
+    feedbackReceivedDate: daysFromToday(-1),
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-4), recruiter: 'Rakshith', recruiterId: 'u-rakshith', requirementId: requirementSeeds[0].id,
+    candidateName: 'Isha Verma', emailId: 'isha.verma@example.com', phoneNumber: '+91 98765 20004', cvToJdMatchPercentage: '84', experience: '7 years',
+    currentCtc: '16', expectedCtc: '21', noticePeriod: '30 days', currentLocation: 'Mumbai', preferredLocation: 'Mumbai', source: 'LinkedIn Direct', comments: 'Data engineering profile.', status: 'screening', cvFileName: 'Isha Verma CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-18), clientFeedback: '', feedbackStatus: 'awaiting',
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-7), recruiter: 'Jagdish', recruiterId: 'u-jagdish', requirementId: requirementSeeds[1].id,
+    candidateName: 'Kabir Rao', emailId: 'kabir.rao@example.com', phoneNumber: '+91 98765 20005', cvToJdMatchPercentage: '91', experience: '6 years',
+    currentCtc: '15', expectedCtc: '19', noticePeriod: '60 days', currentLocation: 'Pune', preferredLocation: 'Remote', source: 'Naukri Direct', comments: 'GenAI experience.', status: 'shortlisted', cvFileName: 'Kabir Rao CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-6), clientFeedback: 'Good technical depth.', feedbackStatus: 'received', feedbackReceivedDate: daysFromToday(-2),
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-9), recruiter: 'Soundarya', recruiterId: 'u-soundarya', requirementId: requirementSeeds[2].id,
+    candidateName: 'Tara Nair', emailId: 'tara.nair@example.com', phoneNumber: '+91 98765 20006', cvToJdMatchPercentage: '75', experience: '5 years',
+    currentCtc: '11', expectedCtc: '15', noticePeriod: '30 days', currentLocation: 'Bengaluru', preferredLocation: 'Hybrid', source: 'Referral', comments: 'Business analysis profile.', status: 'shortlisted', cvFileName: 'Tara Nair CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-7), clientFeedback: 'Proceed to interview.', feedbackStatus: 'shortlisted', feedbackReceivedDate: daysFromToday(-4),
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-12), recruiter: 'Rakshith', recruiterId: 'u-rakshith', requirementId: requirementSeeds[0].id,
+    candidateName: 'Dev Singh', emailId: 'dev.singh@example.com', phoneNumber: '+91 98765 20007', cvToJdMatchPercentage: '68', experience: '4 years',
+    currentCtc: '10', expectedCtc: '14', noticePeriod: '45 days', currentLocation: 'Delhi', preferredLocation: 'Mumbai', source: 'Database', comments: 'Developing profile.', status: 'rejected', cvFileName: 'Dev Singh CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-10), clientFeedback: 'Not enough cloud experience.', feedbackStatus: 'rejected', feedbackReceivedDate: daysFromToday(-8),
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-15), recruiter: 'Jagdish', recruiterId: 'u-jagdish', requirementId: requirementSeeds[1].id,
+    candidateName: 'Riya Kapoor', emailId: 'riya.kapoor@example.com', phoneNumber: '+91 98765 20008', cvToJdMatchPercentage: '82', experience: '6 years',
+    currentCtc: '14', expectedCtc: '18', noticePeriod: '30 days', currentLocation: 'Pune', preferredLocation: 'Pune', source: 'LinkedIn Job Post', comments: 'ML delivery experience.', status: 'screening', cvFileName: 'Riya Kapoor CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-20), clientFeedback: 'Feedback pending from hiring manager.', feedbackStatus: 'delayed',
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-20), recruiter: 'Soundarya', recruiterId: 'u-soundarya', requirementId: requirementSeeds[2].id,
+    candidateName: 'Omar Khan', emailId: 'omar.khan@example.com', phoneNumber: '+91 98765 20009', cvToJdMatchPercentage: '79', experience: '8 years',
+    currentCtc: '17', expectedCtc: '22', noticePeriod: '90 days', currentLocation: 'Bengaluru', preferredLocation: 'Bengaluru', source: 'Naukri Job Post', comments: 'Stakeholder management strong.', status: 'screening', cvFileName: 'Omar Khan CV.pdf',
+    sharedWithClient: true, cvSubmissionDate: daysFromToday(-3), clientFeedback: '', feedbackStatus: 'awaiting',
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-24), recruiter: 'Rakshith', recruiterId: 'u-rakshith', requirementId: requirementSeeds[1].id,
+    candidateName: 'Pooja Das', emailId: 'pooja.das@example.com', phoneNumber: '+91 98765 20010', cvToJdMatchPercentage: '86', experience: '5 years',
+    currentCtc: '13', expectedCtc: '17', noticePeriod: '30 days', currentLocation: 'Pune', preferredLocation: 'Remote', source: 'CV Library Direct', comments: 'NLP projects.', status: 'new', cvFileName: 'Pooja Das CV.pdf',
+    sharedWithClient: false,
+  }),
+  seedItem<Candidate>({
+    date: daysFromToday(-28), recruiter: 'Jagdish', recruiterId: 'u-jagdish', requirementId: requirementSeeds[0].id,
+    candidateName: 'Vikram Pillai', emailId: 'vikram.pillai@example.com', phoneNumber: '+91 98765 20011', cvToJdMatchPercentage: '73', experience: '9 years',
+    currentCtc: '20', expectedCtc: '26', noticePeriod: '60 days', currentLocation: 'Mumbai', preferredLocation: 'Mumbai', source: 'Database', comments: 'Senior platform profile.', status: 'screening', cvFileName: 'Vikram Pillai CV.pdf',
+    sharedWithClient: false,
   }),
 ]
 

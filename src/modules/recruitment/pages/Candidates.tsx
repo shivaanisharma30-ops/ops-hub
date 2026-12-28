@@ -56,6 +56,11 @@ type Draft = {
   cvFileType?: string
   cvUploadedAt?: string
   cvFileId?: string
+  sharedWithClient: boolean
+  cvSubmissionDate: string
+  clientFeedback: string
+  feedbackStatus: 'awaiting' | 'received' | 'shortlisted' | 'rejected' | 'delayed'
+  feedbackReceivedDate: string
 }
 
 const emptyDraft = (): Draft => ({
@@ -77,6 +82,11 @@ const emptyDraft = (): Draft => ({
   comments: '',
   status: 'new',
   cvFileName: '',
+  sharedWithClient: false,
+  cvSubmissionDate: '',
+  clientFeedback: '',
+  feedbackStatus: 'awaiting',
+  feedbackReceivedDate: '',
 })
 
 const draftFromCandidate = (candidate?: Candidate): Draft => candidate ? {
@@ -102,6 +112,11 @@ const draftFromCandidate = (candidate?: Candidate): Draft => candidate ? {
   cvFileType: candidate.cv?.fileType ?? candidate.cvFileType,
   cvUploadedAt: candidate.cv?.uploadedAt ?? candidate.cvUploadedAt,
   cvFileId: candidate.cv?.fileId ?? candidate.cvFileId,
+  sharedWithClient: candidate.sharedWithClient ?? false,
+  cvSubmissionDate: candidate.cvSubmissionDate ?? '',
+  clientFeedback: candidate.clientFeedback ?? '',
+  feedbackStatus: candidate.feedbackStatus ?? 'awaiting',
+  feedbackReceivedDate: candidate.feedbackReceivedDate ?? '',
 } : emptyDraft()
 
 const requirementClient = (requirement: Requirement, clients: ReturnType<typeof useClients.getState>['items']) =>
@@ -215,6 +230,7 @@ export function Candidates() {
     if (draft.phoneNumber && !/\d/.test(draft.phoneNumber)) { setError('Phone Number must contain digits.'); return }
     if (draft.cvToJdMatchPercentage && (!/^\d+(?:\.\d+)?$/.test(draft.cvToJdMatchPercentage) || Number(draft.cvToJdMatchPercentage) < 0 || Number(draft.cvToJdMatchPercentage) > 100)) { setError('CV-to-JD Match Percentage must be from 0 to 100.'); return }
     if (draft.source === 'Referral' && !draft.referredBy.trim()) { setError('Referred By is required for Referral.'); return }
+    if (draft.sharedWithClient && !draft.cvSubmissionDate) { setError('CV Submission Date is required when shared with client.'); return }
     const email = draft.emailId.trim().toLowerCase()
     const phone = draft.phoneNumber.trim()
     const duplicate = candidates.find((item) => item.id !== editing?.id && ((email && item.emailId?.toLowerCase() === email) || (phone && item.phoneNumber === phone)))
@@ -276,6 +292,11 @@ export function Candidates() {
       cvUploadedAt,
       cvFileId,
       status: draft.status,
+      sharedWithClient: draft.sharedWithClient,
+      cvSubmissionDate: draft.sharedWithClient ? draft.cvSubmissionDate : undefined,
+      clientFeedback: draft.sharedWithClient ? draft.clientFeedback : undefined,
+      feedbackStatus: draft.sharedWithClient ? draft.feedbackStatus : undefined,
+      feedbackReceivedDate: draft.sharedWithClient ? (draft.feedbackReceivedDate || undefined) : undefined,
     }
     if (editing) {
       const before = snapshotCandidate(editing)
@@ -466,6 +487,42 @@ export function Candidates() {
           <Field label="Upload CV" className="col-span-2">
             <FileUpload label="CV" existingName={removeCv ? undefined : draft.cvFileName} existingSize={draft.cvFileSize} existingFileId={removeCv ? undefined : draft.cvFileId} resetKey={`${open}-${editing?.id ?? 'new'}-${draft.cvFileId ?? ''}`} onChange={(file, removeExisting) => { setSelectedFile(file); setRemoveCv(!!removeExisting) }} />
           </Field>
+          <div className="col-span-2 border-t border-line pt-4">
+            <h3 className="mb-3 text-sm font-semibold text-ink-900">Client Submission</h3>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={draft.sharedWithClient}
+                onChange={(event) => setDraft((previous) => event.target.checked
+                  ? { ...previous, sharedWithClient: true, cvSubmissionDate: previous.cvSubmissionDate || todayStr(), feedbackStatus: previous.feedbackStatus || 'awaiting' }
+                  : { ...previous, sharedWithClient: false, cvSubmissionDate: '', clientFeedback: '', feedbackStatus: 'awaiting', feedbackReceivedDate: '' })}
+              />
+              CV shared with client
+            </label>
+            {draft.sharedWithClient && (
+              <div className="mt-3 grid grid-cols-2 gap-4">
+                <Field label="CV Submission Date"><Input type="date" required value={draft.cvSubmissionDate} onChange={(event) => setDraft((previous) => ({ ...previous, cvSubmissionDate: event.target.value }))} /></Field>
+                <Field label="Feedback Status">
+                  <Select
+                    value={draft.feedbackStatus}
+                    options={[
+                      { value: 'awaiting', label: 'Awaiting Feedback' },
+                      { value: 'received', label: 'Feedback Received' },
+                      { value: 'shortlisted', label: 'Shortlisted' },
+                      { value: 'rejected', label: 'Rejected' },
+                      { value: 'delayed', label: 'Delayed' },
+                    ]}
+                    onChange={(event) => setDraft((previous) => {
+                      const next = event.target.value as Draft['feedbackStatus']
+                      const shouldSetReceived = (previous.feedbackStatus === 'awaiting' || previous.feedbackStatus === 'delayed') && next !== 'awaiting' && next !== 'delayed'
+                      return { ...previous, feedbackStatus: next, feedbackReceivedDate: shouldSetReceived ? todayStr() : previous.feedbackReceivedDate }
+                    })}
+                  />
+                </Field>
+                <Field label="Client Feedback" className="col-span-2"><Textarea value={draft.clientFeedback} onChange={(event) => setDraft((previous) => ({ ...previous, clientFeedback: event.target.value }))} /></Field>
+              </div>
+            )}
+          </div>
           {error && <p className="col-span-2 text-sm text-tone-red">{error}</p>}
         </div>
       </Modal>
