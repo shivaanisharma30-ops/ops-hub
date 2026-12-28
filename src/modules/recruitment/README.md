@@ -12,7 +12,7 @@ Start here:
 - [ ] Client Database
 - [x] Requirement Tracker (example, extend it: add a form, link to client)
 - [ ] Candidate Submission Tracker: client-wise history, block duplicate submissions
-- [ ] Interview Tracker: schedule, feedback, status
+- [ ] Interview Tracker: scheduling, panel details, comments and status
 - [ ] Offer & Joining Tracker: CTC, offer status, joining date, documents (restricted)
 - [ ] Recruiter Dashboard & Reports
 - [ ] Excel import/export, advanced filters, CV versions
@@ -30,3 +30,7 @@ Candidate CV files are stored only in this user's browser IndexedDB until a real
 ## Offer documents
 
 Candidate CVs, offer letters and NDAs are stored only in the user's browser until a real back end exists. Records keep file metadata in recruitment data and file contents in IndexedDB; contents are not stored in localStorage.
+
+## Interview invitations
+
+Interview invitations are sent from the user's own Outlook or Teams account through pre-filled Outlook/Teams links or a downloaded `.ics` fallback. Ops Hub does not send invitations or store Microsoft credentials. A full Microsoft Graph integration needs a back end and Microsoft app registration.
