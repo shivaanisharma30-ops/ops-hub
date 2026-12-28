@@ -25,7 +25,7 @@ Joining dates: push them into central reminders with `useReminders.getState().ad
 
 ## Candidate CV storage
 
-Candidate CV files are stored only in this user's browser IndexedDB until a real backend exists. Candidate records keep only file metadata (`cvFileName`, `cvFileSize`, `cvFileType`, `cvUploadedAt`, `cvFileId`) and CV bytes are not stored in localStorage.
+Candidate CV files are stored only in this user's browser IndexedDB until a real backend exists. Candidate records keep CV metadata in the `cv` field (and compatibility `cvFile*` fields) and CV bytes are not stored in localStorage.
 
 ## Offer documents
 

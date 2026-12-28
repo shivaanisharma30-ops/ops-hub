@@ -2,7 +2,7 @@ import type { Entity, StatusOption } from '@/core/types'
 import { createCollection, seedItem } from '@/core/store/createCollection'
 import { daysFromToday } from '@/core/utils'
 
-const RECRUITMENT_DATA_VERSION = 3
+const RECRUITMENT_DATA_VERSION = 4
 const RECRUITMENT_DATA_VERSION_KEY = 'opshub:recruitment.dataVersion'
 const RECRUITMENT_MIGRATION_KEY = 'opshub:recruitment.migration.v1'
 const RECRUITMENT_STORAGE_KEYS = [
@@ -13,6 +13,7 @@ const RECRUITMENT_STORAGE_KEYS = [
   'opshub:recruitment.interviews',
   'opshub:recruitment.offers',
   'opshub:recruitment.candidateVersions',
+  'opshub:recruitment.recruiters',
 ]
 
 const migrateRecruitmentStorage = () => {
@@ -101,18 +102,58 @@ export const CLIENT_STATUSES: StatusOption[] = [
 ]
 
 export interface Candidate extends Entity {
-  name: string
-  role: string
+  date: string
+  recruiter: string
   recruiterId: string
-  stage: 'screening' | 'submitted' | 'interview' | 'offer' | 'hired' | 'placed' | 'rejected'
-  interviewDate: string
+  requirementId?: string
+  roleId?: string
+  roleName?: string
+  client?: string
+  geo?: string
+  spoc?: string
+  candidateName: string
+  emailId: string
+  phoneNumber: string
+  cvToJdMatchPercentage: string
+  experience: string
+  currentCtc: string
+  expectedCtc: string
+  noticePeriod: string
+  currentLocation: string
+  preferredLocation: string
+  source: string
+  referredBy?: string
+  comments: string
+  cv?: CandidateCv
   cvFileName: string
   cvFileSize?: number
   cvFileType?: string
   cvUploadedAt?: string
   cvFileId?: string
-  currentCtc: number
-  expectedCtc: number
+  status: 'new' | 'screening' | 'shortlisted' | 'rejected' | 'placed'
+  /** @deprecated Migrated to candidateName. */
+  name?: string
+  /** @deprecated Migrated to roleName/requirement. */
+  role?: string
+  /** @deprecated Migrated to date. */
+  interviewDate?: string
+  /** @deprecated Keep unmapped legacy fields for migration compatibility. */
+  currentRole?: string
+  /** @deprecated Keep unmapped legacy fields for migration compatibility. */
+  skills?: string
+}
+
+export interface CandidateCv {
+  fileName: string
+  fileSize?: number
+  fileType?: string
+  uploadedAt?: string
+  fileId?: string
+}
+
+export interface Recruiter extends Entity {
+  name: string
+  userId?: string
 }
 
 export interface Submission extends Entity {
@@ -175,18 +216,35 @@ export interface CandidateVersion extends Entity {
 }
 
 export const snapshotCandidate = (candidate: Candidate): CandidateSnapshot => ({
-  name: candidate.name,
-  role: candidate.role,
+  date: candidate.date,
+  recruiter: candidate.recruiter,
   recruiterId: candidate.recruiterId,
-  stage: candidate.stage,
-  interviewDate: candidate.interviewDate,
+  requirementId: candidate.requirementId,
+  roleId: candidate.roleId,
+  roleName: candidate.roleName,
+  client: candidate.client,
+  geo: candidate.geo,
+  spoc: candidate.spoc,
+  candidateName: candidate.candidateName,
+  emailId: candidate.emailId,
+  phoneNumber: candidate.phoneNumber,
+  cvToJdMatchPercentage: candidate.cvToJdMatchPercentage,
+  experience: candidate.experience,
+  currentCtc: candidate.currentCtc,
+  expectedCtc: candidate.expectedCtc,
+  noticePeriod: candidate.noticePeriod,
+  currentLocation: candidate.currentLocation,
+  preferredLocation: candidate.preferredLocation,
+  source: candidate.source,
+  referredBy: candidate.referredBy,
+  comments: candidate.comments,
+  cv: candidate.cv,
   cvFileName: candidate.cvFileName,
   cvFileSize: candidate.cvFileSize,
   cvFileType: candidate.cvFileType,
   cvUploadedAt: candidate.cvUploadedAt,
   cvFileId: candidate.cvFileId,
-  currentCtc: candidate.currentCtc,
-  expectedCtc: candidate.expectedCtc,
+  status: candidate.status,
 })
 
 export const REQUIREMENT_STAGES: StatusOption[] = [
@@ -196,13 +254,11 @@ export const REQUIREMENT_STAGES: StatusOption[] = [
 ]
 
 export const CANDIDATE_STAGES: StatusOption[] = [
-  { value: 'screening', label: 'Screening', tone: 'gray' },
-  { value: 'submitted', label: 'Submitted', tone: 'blue' },
-  { value: 'interview', label: 'Interview', tone: 'orange' },
-  { value: 'offer', label: 'Offer', tone: 'purple' },
-  { value: 'hired', label: 'Hired', tone: 'green' },
-  { value: 'placed', label: 'Placed', tone: 'green' },
+  { value: 'new', label: 'New', tone: 'gray' },
+  { value: 'screening', label: 'Screening', tone: 'orange' },
+  { value: 'shortlisted', label: 'Shortlisted', tone: 'purple' },
   { value: 'rejected', label: 'Rejected', tone: 'red' },
+  { value: 'placed', label: 'Placed', tone: 'green' },
 ]
 
 export const SUBMISSION_STATUSES: StatusOption[] = [
@@ -405,36 +461,75 @@ const requirementSeeds = [
 
 export const useRequirements = createCollection<Requirement>('recruitment.requirements', requirementSeeds)
 
+const recruiterSeeds = [
+  seedItem<Recruiter>({ name: 'Rakshith', userId: undefined }),
+  seedItem<Recruiter>({ name: 'Jagdish', userId: 'u-jagdish' }),
+  seedItem<Recruiter>({ name: 'Soundarya', userId: 'u-soundarya' }),
+]
+
+export const useRecruiters = createCollection<Recruiter>('recruitment.recruiters', recruiterSeeds)
+
 const candidateSeeds = [
   seedItem<Candidate>({
-    name: 'Maya Shah',
-    role: 'Senior Backend Engineer',
+    date: daysFromToday(0),
+    recruiter: 'Soundarya',
     recruiterId: 'u-soundarya',
-    stage: 'screening',
-    interviewDate: daysFromToday(5),
+    requirementId: requirementSeeds[0].id,
+    candidateName: 'Maya Shah',
+    emailId: 'maya.shah@example.com',
+    phoneNumber: '+91 98765 20001',
+    cvToJdMatchPercentage: '92',
+    experience: '8 years',
+    currentCtc: '18',
+    expectedCtc: '24',
+    noticePeriod: '30 days',
+    currentLocation: 'Mumbai',
+    preferredLocation: 'Mumbai',
+    source: 'Naukri Direct',
+    comments: 'Strong backend and cloud profile.',
+    status: 'screening',
     cvFileName: 'Maya Shah CV.pdf',
-    currentCtc: 18,
-    expectedCtc: 24,
   }),
   seedItem<Candidate>({
-    name: 'Arjun Mehta',
-    role: 'Product Designer',
+    date: daysFromToday(-1),
+    recruiter: 'Jagdish',
     recruiterId: 'u-jagdish',
-    stage: 'interview',
-    interviewDate: daysFromToday(2),
+    requirementId: requirementSeeds[2].id,
+    candidateName: 'Arjun Mehta',
+    emailId: 'arjun.mehta@example.com',
+    phoneNumber: '+91 98765 20002',
+    cvToJdMatchPercentage: '78',
+    experience: '6 years',
+    currentCtc: '14',
+    expectedCtc: '20',
+    noticePeriod: '45 days',
+    currentLocation: 'Bengaluru',
+    preferredLocation: 'Bengaluru',
+    source: 'Referral',
+    referredBy: 'Priya Nair',
+    comments: 'Referral from client network.',
+    status: 'shortlisted',
     cvFileName: 'Arjun Mehta CV.pdf',
-    currentCtc: 14,
-    expectedCtc: 20,
   }),
   seedItem<Candidate>({
-    name: 'Neha Kapoor',
-    role: 'Data Analyst',
-    recruiterId: 'u-soundarya',
-    stage: 'offer',
-    interviewDate: daysFromToday(10),
+    date: daysFromToday(-2),
+    recruiter: 'Rakshith',
+    recruiterId: 'u-rakshith',
+    requirementId: requirementSeeds[1].id,
+    candidateName: 'Neha Kapoor',
+    emailId: 'neha.kapoor@example.com',
+    phoneNumber: '+91 98765 20003',
+    cvToJdMatchPercentage: '88',
+    experience: '5',
+    currentCtc: '12',
+    expectedCtc: '16',
+    noticePeriod: 'Immediate',
+    currentLocation: 'Pune',
+    preferredLocation: 'Remote',
+    source: 'LinkedIn Job Post',
+    comments: 'Strong SQL and analytics profile.',
+    status: 'new',
     cvFileName: 'Neha Kapoor CV.pdf',
-    currentCtc: 12,
-    expectedCtc: 16,
   }),
 ]
 
@@ -731,10 +826,49 @@ const reconcileRecruitmentLinks = () => {
         const oldInterviews = itemsFor('opshub:recruitment.interviews') as Interview[]
         const oldOffers = itemsFor('opshub:recruitment.offers') as Offer[]
 
-        const candidateNames = new Set(seedCandidates.map((item) => item.name))
+        const candidateNames = new Set(seedCandidates.map((item) => item.candidateName || item.name))
         const clientNames = new Set(seedClients.map((item) => item.companyName))
         const requirementTitles = new Set(seedRequirements.map((item) => item.title))
-        const keptCandidates = oldCandidates.filter((item) => !candidateNames.has(item.name))
+        const convertCandidate = (item: Candidate & Record<string, unknown>): Candidate => {
+          const legacyCv = {
+            fileName: item.cvFileName || (item as unknown as { cv?: { fileName?: string } }).cv?.fileName || '',
+            fileSize: item.cvFileSize,
+            fileType: item.cvFileType,
+            uploadedAt: item.cvUploadedAt,
+            fileId: item.cvFileId,
+          }
+          const recruiterName = item.recruiter || (item.recruiterId === 'u-jagdish' ? 'Jagdish' : item.recruiterId === 'u-soundarya' ? 'Soundarya' : 'Rakshith')
+          return {
+            ...item,
+            date: item.date || item.interviewDate || new Date().toISOString().slice(0, 10),
+            recruiter: recruiterName,
+            recruiterId: item.recruiterId || '',
+            requirementId: item.requirementId || undefined,
+            candidateName: item.candidateName || item.name || '',
+            emailId: item.emailId || (item as unknown as { email?: string }).email || '',
+            phoneNumber: item.phoneNumber || (item as unknown as { phone?: string }).phone || '',
+            cvToJdMatchPercentage: item.cvToJdMatchPercentage || '',
+            experience: item.experience || (item as unknown as { experienceYears?: string | number }).experienceYears?.toString() || '',
+            currentCtc: item.currentCtc?.toString() || '',
+            expectedCtc: item.expectedCtc?.toString() || '',
+            noticePeriod: item.noticePeriod || '',
+            currentLocation: item.currentLocation || (item as unknown as { location?: string }).location || '',
+            preferredLocation: item.preferredLocation || '',
+            source: item.source || '',
+            referredBy: item.referredBy || '',
+            comments: item.comments || (item as unknown as { notes?: string }).notes || '',
+            cv: legacyCv.fileName ? legacyCv : item.cv,
+            cvFileName: legacyCv.fileName,
+            cvFileSize: legacyCv.fileSize,
+            cvFileType: legacyCv.fileType,
+            cvUploadedAt: legacyCv.uploadedAt,
+            cvFileId: legacyCv.fileId,
+            status: item.status || 'new',
+          }
+        }
+        const keptCandidates = oldCandidates
+          .filter((item) => !candidateNames.has(item.candidateName || item.name))
+          .map((item) => convertCandidate(item as Candidate & Record<string, unknown>))
         const keptClients = oldClients.filter((item) => !clientNames.has(item.companyName))
         const convertRequirement = (item: Requirement, index: number): Requirement => {
           const oldStage = String((item as unknown as { status?: string }).status ?? item.stage ?? 'open').toLowerCase()
@@ -784,7 +918,7 @@ const reconcileRecruitmentLinks = () => {
         useClients.setState({ items: rebuiltClients })
         useRequirements.setState({ items: rebuiltRequirements })
 
-        const oldSeedCandidateIds = new Set(oldCandidates.filter((item) => candidateNames.has(item.name)).map((item) => String(item.id)))
+        const oldSeedCandidateIds = new Set(oldCandidates.filter((item) => candidateNames.has(item.candidateName || item.name)).map((item) => String(item.id)))
         const oldSeedRequirementIds = new Set(oldRequirements.filter((item) => requirementTitles.has(item.title)).map((item) => String(item.id)))
         const oldSeedSubmissionIds = new Set(
           oldSubmissions

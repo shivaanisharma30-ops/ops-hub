@@ -210,7 +210,7 @@ export function Interviews() {
     const client = submission ? getClientById(submission.clientId) : undefined
     return {
       ...interview,
-      candidateName: candidate?.name ?? deletedRecordLabel(submission?.candidateId),
+      candidateName: candidate?.candidateName ?? candidate?.name ?? deletedRecordLabel(submission?.candidateId),
       clientName: client?.companyName ?? requirement?.clientName ?? requirement?.client ?? '—',
       requirementTitle: requirement?.title ?? deletedRecordLabel(submission?.requirementId),
       interviewerText: interview.interviewers.map((interviewer) => userById(interviewer)?.name ?? interviewer).join(', '),
@@ -224,7 +224,7 @@ export function Interviews() {
     const submission = submissionById(interview.submissionId)
     const candidate = candidateForSubmission(submission)
     useReminders.getState().add({
-      title: `Interview in 24 hours: ${candidate?.name ?? 'Candidate'}`,
+      title: `Interview in 24 hours: ${candidate?.candidateName ?? candidate?.name ?? 'Candidate'}`,
       category: 'hr',
       dueDate: interview.scheduledAt.slice(0, 10),
       intervals: categoryById('hr').intervals,
@@ -318,14 +318,14 @@ export function Interviews() {
                 .map((submission) => {
                   const candidate = candidateForSubmission(submission)
                   const requirement = requirementForSubmission(submission)
-                  return { value: submission.id, label: `${candidate?.name ?? 'Candidate'} · ${requirement?.title ?? 'Requirement'}` }
+                  return { value: submission.id, label: `${candidate?.candidateName ?? candidate?.name ?? 'Candidate'} · ${requirement?.title ?? 'Requirement'}` }
                 })}
               onChange={(event) => setDraft((previous) => ({ ...previous, submissionId: event.target.value }))}
             />
           </Field>
           {selectedSubmission && (
             <>
-              <Field label="Candidate"><Input readOnly value={selectedCandidate?.name ?? deletedRecordLabel(selectedSubmission.candidateId)} /></Field>
+              <Field label="Candidate"><Input readOnly value={selectedCandidate?.candidateName ?? selectedCandidate?.name ?? deletedRecordLabel(selectedSubmission.candidateId)} /></Field>
               <Field label="Client"><Input readOnly value={selectedClient?.companyName ?? selectedRequirement?.clientName ?? selectedRequirement?.client ?? '—'} /></Field>
               <Field label="Requirement" className="col-span-2"><Input readOnly value={selectedRequirement?.title ?? deletedRecordLabel(selectedSubmission.requirementId)} /></Field>
             </>

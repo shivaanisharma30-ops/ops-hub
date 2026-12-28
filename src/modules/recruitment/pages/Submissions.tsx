@@ -83,7 +83,7 @@ function SubmissionModal({
   const requirement = requirements.find((item) => item.id === draft.requirementId)
   const candidateOptions = candidates
     .filter((candidate) => me.role === 'recruiter' ? candidate.recruiterId === me.id : true)
-    .map((candidate) => ({ value: candidate.id, label: candidate.name }))
+    .map((candidate) => ({ value: candidate.id, label: candidate.candidateName || candidate.name || 'Candidate' }))
   const requirementOptions = requirements
     .filter((item) => me.role === 'recruiter' ? item.recruiterId === me.id : true)
     .map((item) => ({ value: item.id, label: `${item.title} · ${item.client}` }))
@@ -215,7 +215,7 @@ export function Submissions() {
 
   const rows = visible.map((submission) => ({
     ...submission,
-    candidateName: getCandidateById(submission.candidateId)?.name ?? deletedRecordLabel(submission.candidateId),
+    candidateName: getCandidateById(submission.candidateId)?.candidateName ?? getCandidateById(submission.candidateId)?.name ?? deletedRecordLabel(submission.candidateId),
     requirementTitle: getRequirementById(submission.requirementId)?.title ?? deletedRecordLabel(submission.requirementId),
     clientName: getClientById(submission.clientId)?.companyName
       ?? getRequirementById(submission.requirementId)?.clientName
@@ -260,7 +260,7 @@ export function Submissions() {
       clientFeedback: draft.clientFeedback,
       rejectionReason: draft.rejectionReason,
     })
-    updateCandidate(draft.candidateId, { stage: 'submitted' })
+    updateCandidate(draft.candidateId, { status: 'screening' })
     setModalOpen(false)
     setNotice('Submission added successfully.')
   }
@@ -318,7 +318,7 @@ export function Submissions() {
         <ConfirmDeleteModal
           open
           entity="submission"
-          name={`${getCandidateById(deleting.candidateId)?.name ?? deletedRecordLabel(deleting.candidateId)} → ${getRequirementById(deleting.requirementId)?.title ?? deletedRecordLabel(deleting.requirementId)}`}
+          name={`${getCandidateById(deleting.candidateId)?.candidateName ?? getCandidateById(deleting.candidateId)?.name ?? deletedRecordLabel(deleting.candidateId)} → ${getRequirementById(deleting.requirementId)?.title ?? deletedRecordLabel(deleting.requirementId)}`}
           links={(() => {
             const links: string[] = []
             const ints = interviews.filter((item) => item.submissionId === deleting.id)

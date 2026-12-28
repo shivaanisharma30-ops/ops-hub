@@ -206,7 +206,7 @@ export function Offers() {
       setNotice('Offer added successfully.')
     }
 
-    if (draft.status === 'joined') updateCandidate(submission.candidateId, { stage: 'placed' })
+    if (draft.status === 'joined') updateCandidate(submission.candidateId, { status: 'placed' })
     setModalOpen(false)
     setEditing(undefined)
   }
@@ -218,7 +218,7 @@ export function Offers() {
       const candidate = candidates.find((item) => item.id === offer.candidateId)
       const requirement = requirements.find((item) => item.id === offer.requirementId)
       const client = clients.find((item) => item.id === offer.clientId)?.companyName
-      return [candidate?.name, requirement?.title, client, canSeeSalary ? offer.offeredCtc : '', canSeeLetters ? offer.offerLetterFileName : ''].join(',')
+      return [candidate?.candidateName ?? candidate?.name, requirement?.title, client, canSeeSalary ? offer.offeredCtc : '', canSeeLetters ? offer.offerLetterFileName : ''].join(',')
     })
     const blob = new Blob([[ 'Candidate,Requirement,Client,CTC,Offer letter', ...lines ].join('\n')], { type: 'text/csv' })
     const url = URL.createObjectURL(blob)
@@ -289,7 +289,7 @@ export function Offers() {
     const client = getClientById(offer.clientId)
     return {
       ...offer,
-      candidateName: candidate?.name ?? deletedRecordLabel(offer.candidateId),
+      candidateName: candidate?.candidateName ?? candidate?.name ?? deletedRecordLabel(offer.candidateId),
       requirementTitle: requirement?.title ?? deletedRecordLabel(offer.requirementId),
       clientName: client?.companyName ?? requirement?.clientName ?? requirement?.client ?? '—',
     }
@@ -439,14 +439,14 @@ export function Offers() {
                 .map((submission) => {
                   const candidate = candidateForSubmission(submission)
                   const requirement = requirements.find((item) => item.id === submission.requirementId)
-                  return { value: submission.id, label: `${candidate?.name ?? 'Candidate'} · ${requirement?.title ?? 'Requirement'}` }
+                  return { value: submission.id, label: `${candidate?.candidateName ?? candidate?.name ?? 'Candidate'} · ${requirement?.title ?? 'Requirement'}` }
                 })}
               onChange={(event) => setDraft((previous) => ({ ...previous, submissionId: event.target.value }))}
             />
           </Field>
           {selectedSubmission && (
             <>
-              <Field label="Candidate"><Input readOnly value={selectedCandidate?.name ?? deletedRecordLabel(selectedSubmission.candidateId)} /></Field>
+              <Field label="Candidate"><Input readOnly value={selectedCandidate?.candidateName ?? selectedCandidate?.name ?? deletedRecordLabel(selectedSubmission.candidateId)} /></Field>
               <Field label="Client"><Input readOnly value={selectedClient?.companyName ?? selectedRequirement?.clientName ?? selectedRequirement?.client ?? '—'} /></Field>
               <Field label="Requirement" className="col-span-2"><Input readOnly value={selectedRequirement?.title ?? deletedRecordLabel(selectedSubmission.requirementId)} /></Field>
             </>
