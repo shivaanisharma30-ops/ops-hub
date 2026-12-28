@@ -85,7 +85,6 @@ function SubmissionModal({
     .filter((candidate) => me.role === 'recruiter' ? candidate.recruiterId === me.id : true)
     .map((candidate) => ({ value: candidate.id, label: candidate.candidateName || candidate.name || 'Candidate' }))
   const requirementOptions = requirements
-    .filter((item) => me.role === 'recruiter' ? item.recruiterId === me.id : true)
     .map((item) => ({ value: item.id, label: `${item.title} · ${item.client}` }))
 
   const save = () => {

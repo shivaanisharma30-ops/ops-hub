@@ -58,10 +58,7 @@ export function Reports() {
         ? ['u-jagdish', 'u-soundarya']
         : undefined
 
-  const scopedRequirements = useMemo(
-    () => teamIds ? requirements.filter((item) => teamIds.includes(item.recruiterId)) : requirements,
-    [requirements, teamIds],
-  )
+  const scopedRequirements = requirements
   const scopedCandidates = useMemo(
     () => teamIds ? candidates.filter((item) => teamIds.includes(item.recruiterId)) : candidates,
     [candidates, teamIds],

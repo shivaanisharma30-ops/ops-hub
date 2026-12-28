@@ -1,18 +1,15 @@
 import { useMemo, useState } from 'react'
 import { Badge, BoardToolbar, Button, Field, Input, Modal, Select, searchRows } from '@/components/ui'
 import { useCurrentUser } from '@/core/auth/authStore'
-import { USERS } from '@/core/auth/users'
 import { formatDate, formatMoney } from '@/core/utils'
 import {
   REQUIREMENT_STAGES,
   useRequirements,
   type Requirement,
 } from '@/modules/recruitment/data'
-import { canManageRecruitmentRecord } from '@/modules/recruitment/RecruitmentCrud'
 
 type Draft = {
   title: string
-  description: string
   roleId: string
   geo: string
   spoc: string
@@ -32,7 +29,6 @@ type Draft = {
   contractDuration: string
   numberOfPositions: string
   stage: Requirement['stage']
-  recruiterId: string
 }
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -47,7 +43,6 @@ const mutedEmpty = (value: unknown) => displayValue(value) === '-' ? 'text-ink-4
 
 const draftFrom = (item?: Requirement): Draft => ({
   title: item?.title ?? '',
-  description: item?.description ?? '',
   roleId: item?.roleId ?? '',
   geo: item?.geo ?? '',
   spoc: item?.spoc ?? '',
@@ -67,7 +62,6 @@ const draftFrom = (item?: Requirement): Draft => ({
   contractDuration: item?.contractDuration ?? '',
   numberOfPositions: item?.numberOfPositions == null ? '1' : String(item.numberOfPositions),
   stage: item?.stage ?? 'Open',
-  recruiterId: item?.recruiterId ?? '',
 })
 
 const numeric = (value: string) => value === '' || /^-?(?:\d+|\d*\.\d+)$/.test(value.trim())
@@ -100,12 +94,6 @@ export function Requirements() {
   const [notice, setNotice] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
 
-  const visible = me.role === 'recruiter'
-    ? items.filter((r) => r.recruiterId === me.id)
-    : me.role === 'senior_recruiter'
-      ? items.filter((r) => r.recruiterId === 'u-jagdish' || r.recruiterId === 'u-soundarya' || r.recruiterId === me.id)
-      : items
-
   const openModal = (item?: Requirement) => {
     setEditing(item)
     setDraft(draftFrom(item))
@@ -114,9 +102,9 @@ export function Requirements() {
   }
 
   const searched = useMemo(
-    () => searchRows(visible, q, (r) =>
+    () => searchRows(items, q, (r) =>
       `${r.roleId} ${r.spoc || ''} ${r.accountManager || ''} ${r.clientName || r.client || ''} ${r.location || ''} ${r.title}`),
-    [visible, q],
+    [items, q],
   )
 
   const save = () => {
@@ -140,7 +128,6 @@ export function Requirements() {
     const title = draft.title.trim() || `${draft.roleId.trim()}${draft.location.trim() ? ` · ${draft.location.trim()}` : ''}`
     const fields = {
       title,
-      description: draft.description.trim() || undefined,
       roleId: draft.roleId.trim(),
       geo: (draft.geo || undefined) as Requirement['geo'],
       spoc: draft.spoc.trim() || undefined,
@@ -163,11 +150,10 @@ export function Requirements() {
       openings: Number(draft.numberOfPositions),
       stage: draft.stage,
       priority: (draft.priorityLevel === 'Critical' ? 'critical' : draft.priorityLevel === 'High' ? 'high' : 'medium') as Requirement['priority'],
-      recruiterId: draft.recruiterId || me.id,
       targetDate: draft.roleClosedDate || editing?.targetDate || draft.roleOpenDate,
     }
     if (editing) update(editing.id, fields)
-    else add(fields)
+    else add({ ...fields, recruiterId: me.id })
     setNotice(editing ? 'Requirement updated successfully.' : 'Requirement added successfully.')
     setOpen(false)
     setEditing(undefined)
@@ -358,9 +344,7 @@ export function Requirements() {
                         <td className={`requirements-nowrap requirements-number ${item.numberOfPositions == null ? 'text-ink-400' : ''}`}>{item.numberOfPositions == null ? '-' : String(item.numberOfPositions)}</td>
                         <td className="requirements-nowrap"><span className="requirements-pill"><Badge tone={stageTone(item.stage)}>{displayValue(item.stage)}</Badge></span></td>
                         <td className="requirements-actions">
-                          {canManageRecruitmentRecord(me, item.recruiterId) && (
-                            <Button size="sm" variant="secondary" onClick={() => openModal(item)}>Edit</Button>
-                          )}
+                          <Button size="sm" variant="secondary" onClick={() => openModal(item)}>Edit</Button>
                         </td>
                       </tr>
                     ))}
@@ -379,7 +363,6 @@ export function Requirements() {
       >
         <div className="grid max-h-[70vh] grid-cols-2 gap-4 overflow-y-auto">
           <Field label="Role title" className="col-span-2"><Input value={draft.title} onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))} /></Field>
-          <Field label="Description" className="col-span-2"><Input value={draft.description} onChange={(e) => setDraft((p) => ({ ...p, description: e.target.value }))} /></Field>
           <Field label="Role ID" hint={errors.roleId}><Input required value={draft.roleId} onChange={(e) => setDraft((p) => ({ ...p, roleId: e.target.value }))} /></Field>
           <Field label="Geo"><Select value={draft.geo} placeholder="Select Geo" options={[{ value: 'Onshore', label: 'Onshore' }, { value: 'Offshore', label: 'Offshore' }]} onChange={(e) => setDraft((p) => ({ ...p, geo: e.target.value }))} /></Field>
           <Field label="SPOC"><Input value={draft.spoc} onChange={(e) => setDraft((p) => ({ ...p, spoc: e.target.value }))} /></Field>
@@ -398,7 +381,6 @@ export function Requirements() {
           <Field label="Contract Duration"><Input value={draft.contractDuration} onChange={(e) => setDraft((p) => ({ ...p, contractDuration: e.target.value }))} /></Field>
           <Field label="Number of Positions" hint={errors.numberOfPositions}><Input required value={draft.numberOfPositions} onChange={(e) => setDraft((p) => ({ ...p, numberOfPositions: e.target.value }))} /></Field>
           <Field label="Stage"><Select required value={draft.stage} options={REQUIREMENT_STAGES} onChange={(e) => setDraft((p) => ({ ...p, stage: e.target.value as Requirement['stage'] }))} /></Field>
-          <Field label="Recruiter"><Select value={draft.recruiterId} placeholder="Select recruiter" options={USERS.filter((user) => user.department === 'Recruitment').map((user) => ({ value: user.id, label: user.name }))} onChange={(e) => setDraft((p) => ({ ...p, recruiterId: e.target.value }))} /></Field>
         </div>
       </Modal>
     </>

@@ -81,18 +81,7 @@ export function Clients() {
     if (!modalOpen) setError('')
   }, [modalOpen])
 
-  const visible = clients.filter((client) => {
-    const linkedRequirements = requirements.filter((requirement) =>
-      requirement.clientId === client.id,
-    )
-    if (me.role === 'recruiter') return linkedRequirements.some((requirement) => requirement.recruiterId === me.id)
-    if (me.role === 'senior_recruiter') {
-      return linkedRequirements.some((requirement) =>
-        requirement.recruiterId === 'u-jagdish' || requirement.recruiterId === 'u-soundarya',
-      )
-    }
-    return true
-  })
+  const visible = clients
 
   const save = () => {
     if (!draft.companyName.trim() || !draft.contactName.trim()) {

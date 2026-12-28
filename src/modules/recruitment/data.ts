@@ -51,6 +51,7 @@ migrateRecruitmentStorage()
 export interface Requirement extends Entity {
   title: string // role, e.g. "Senior Data Engineer"
   description?: string
+  assignedRecruiterIds?: string[]
   client: string
   clientId?: string
   roleId: string

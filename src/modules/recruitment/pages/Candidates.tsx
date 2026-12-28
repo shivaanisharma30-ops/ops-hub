@@ -145,19 +145,13 @@ export function Candidates() {
   const [historyCandidate, setHistoryCandidate] = useState<Candidate>()
   const versions = useCandidateVersions((state) => state.items)
 
-  const allowedRequirements = useMemo(() => requirements.filter((requirement) => {
-    if (me.role === 'recruiter') return requirement.recruiterId === me.id
-    if (me.role === 'senior_recruiter') return ['u-jagdish', 'u-soundarya'].includes(requirement.recruiterId)
-    return true
-  }), [requirements, me.role, me.id])
-
   const visible = useMemo(() => candidates.filter((candidate) => {
     if (me.role === 'recruiter') return candidate.recruiterId === me.id
     if (me.role === 'senior_recruiter') return ['u-jagdish', 'u-soundarya'].includes(candidate.recruiterId)
     return true
   }), [candidates, me.role, me.id])
 
-  const filteredRequirements = allowedRequirements.filter((requirement) =>
+  const filteredRequirements = requirements.filter((requirement) =>
     `${requirement.roleId} ${requirement.title} ${requirementClient(requirement, clients)}`.toLowerCase().includes(requirementSearch.toLowerCase()),
   )
 
