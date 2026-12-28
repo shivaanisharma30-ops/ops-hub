@@ -4,6 +4,7 @@ import { useCurrentUser } from '@/core/auth/authStore'
 import { formatDate, formatMoney } from '@/core/utils'
 import {
   REQUIREMENT_STAGES,
+  stageLabel,
   useRequirements,
   type Requirement,
 } from '@/modules/recruitment/data'
@@ -61,7 +62,7 @@ const draftFrom = (item?: Requirement): Draft => ({
   employmentType: item?.employmentType ?? '',
   contractDuration: item?.contractDuration ?? '',
   numberOfPositions: item?.numberOfPositions == null ? '1' : String(item.numberOfPositions),
-  stage: item?.stage ?? 'Open',
+  stage: item?.stage ?? 'open',
 })
 
 const numeric = (value: string) => value === '' || /^-?(?:\d+|\d*\.\d+)$/.test(value.trim())
@@ -81,7 +82,7 @@ const priorityTone = (priority: Requirement['priorityLevel']) =>
   priority === 'Critical' ? 'red' : priority === 'High' ? 'orange' : 'blue'
 
 const stageTone = (stage: Requirement['stage']) =>
-  stage === 'Closed' ? 'green' : stage === 'Hold' ? 'red' : 'gray'
+  stage === 'closed' ? 'green' : stage === 'hold' ? 'red' : 'gray'
 
 export function Requirements() {
   const items = useRequirements((state) => state.items)
@@ -160,7 +161,7 @@ export function Requirements() {
   }
 
   const isOverdue = (item: Requirement) => {
-    if (item.stage === 'Closed') return false
+    if (item.stage === 'closed') return false
     const closeDate = item.roleClosedDate || item.targetDate
     return !!closeDate && closeDate < today()
   }
@@ -273,7 +274,7 @@ export function Requirements() {
         const groupItems = searched.filter((item) => item.stage === group.value)
         return (
           <section key={group.value} className="mb-6">
-            <h2 className="mb-3 text-base font-semibold text-ink-900">{group.label} ({groupItems.length})</h2>
+            <h2 className="mb-3 text-base font-semibold text-ink-900">{stageLabel(group.value)} ({groupItems.length})</h2>
             {groupItems.length === 0 ? (
               <p className="text-sm text-ink-400">No requirements.</p>
             ) : (
@@ -342,7 +343,7 @@ export function Requirements() {
                         <td className={`requirements-nowrap ${mutedEmpty(item.employmentType)}`}>{displayValue(item.employmentType)}</td>
                         <td className={`requirements-nowrap ${mutedEmpty(item.contractDuration)}`}>{displayValue(item.contractDuration)}</td>
                         <td className={`requirements-nowrap requirements-number ${item.numberOfPositions == null ? 'text-ink-400' : ''}`}>{item.numberOfPositions == null ? '-' : String(item.numberOfPositions)}</td>
-                        <td className="requirements-nowrap"><span className="requirements-pill"><Badge tone={stageTone(item.stage)}>{displayValue(item.stage)}</Badge></span></td>
+                        <td className="requirements-nowrap"><span className="requirements-pill"><Badge tone={stageTone(item.stage)}>{stageLabel(item.stage)}</Badge></span></td>
                         <td className="requirements-actions">
                           <Button size="sm" variant="secondary" onClick={() => openModal(item)}>Edit</Button>
                         </td>

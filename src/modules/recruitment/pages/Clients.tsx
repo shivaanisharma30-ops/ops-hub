@@ -134,7 +134,7 @@ export function Clients() {
     ...client,
     openRequirements: requirements.filter((requirement) =>
       requirement.clientId === client.id
-      && requirement.stage !== 'Closed',
+      && requirement.stage !== 'closed',
     ).length,
   }))
 

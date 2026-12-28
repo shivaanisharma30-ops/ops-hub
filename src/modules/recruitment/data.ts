@@ -2,7 +2,7 @@ import type { Entity, StatusOption } from '@/core/types'
 import { createCollection, seedItem } from '@/core/store/createCollection'
 import { daysFromToday } from '@/core/utils'
 
-const RECRUITMENT_DATA_VERSION = 7
+const RECRUITMENT_DATA_VERSION = 8
 const RECRUITMENT_DATA_VERSION_KEY = 'opshub:recruitment.dataVersion'
 const RECRUITMENT_MIGRATION_KEY = 'opshub:recruitment.migration.v1'
 const RECRUITMENT_STORAGE_KEYS = [
@@ -27,7 +27,16 @@ const migrateRecruitmentStorage = () => {
         if (saved) {
           try {
             const parsed = JSON.parse(saved) as { state?: { items?: unknown[] }; items?: unknown[] }
-            if (key === 'opshub:recruitment.interviews') {
+            if (key === 'opshub:recruitment.requirements') {
+              const items = Array.isArray(parsed?.state?.items) ? parsed.state!.items : Array.isArray(parsed.items) ? parsed.items : []
+              const converted = items.map((raw) => {
+                const item = raw as Record<string, unknown>
+                const oldStage = String(item.stage ?? '').toLowerCase()
+                const stage = oldStage === 'closed' ? 'closed' : oldStage === 'hold' || oldStage === 'on_hold' ? 'hold' : 'open'
+                return { ...item, stage }
+              })
+              result[key] = parsed?.state ? { ...parsed, state: { ...parsed.state, items: converted } } : { state: { items: converted }, version: 1 }
+            } else if (key === 'opshub:recruitment.interviews') {
               const items = Array.isArray(parsed?.state?.items) ? parsed.state!.items : Array.isArray(parsed.items) ? parsed.items : []
               const converted = items.map((raw) => {
                 const item = raw as Record<string, unknown>
@@ -115,7 +124,7 @@ export interface Requirement extends Entity {
   employmentType?: 'Permanent' | 'Contract' | 'Intern'
   contractDuration?: string
   numberOfPositions: number
-  stage: 'Open' | 'Closed' | 'Hold'
+  stage: 'open' | 'hold' | 'closed'
   recruiterId: string
   openings: number
   /** @deprecated Use priorityLevel. */
@@ -123,6 +132,11 @@ export interface Requirement extends Entity {
   /** @deprecated Use roleOpenDate and roleClosedDate. */
   targetDate: string
 }
+
+export const stageLabel = (stage: Requirement['stage'] | string) =>
+  stage === 'closed' || stage === 'Closed' ? 'Closed'
+    : stage === 'hold' || stage === 'Hold' ? 'Hold'
+      : 'Open'
 
 export interface Client extends Entity {
   companyName: string
@@ -328,9 +342,9 @@ export const snapshotCandidate = (candidate: Candidate): CandidateSnapshot => ({
 })
 
 export const REQUIREMENT_STAGES: StatusOption[] = [
-  { value: 'Open', label: 'Open', tone: 'gray' },
-  { value: 'Closed', label: 'Closed', tone: 'green' },
-  { value: 'Hold', label: 'Hold', tone: 'red' },
+  { value: 'open', label: stageLabel('open'), tone: 'gray' },
+  { value: 'closed', label: stageLabel('closed'), tone: 'green' },
+  { value: 'hold', label: stageLabel('hold'), tone: 'red' },
 ]
 
 export const CANDIDATE_STAGES: StatusOption[] = [
@@ -479,7 +493,7 @@ const requirementSeeds = [
     numberOfPositions: 2,
     recruiterId: 'u-jagdish',
     openings: 2,
-    stage: 'Open',
+    stage: 'open',
     priority: 'high',
     targetDate: daysFromToday(21),
   }),
@@ -506,7 +520,7 @@ const requirementSeeds = [
     numberOfPositions: 1,
     recruiterId: 'u-soundarya',
     openings: 1,
-    stage: 'Open',
+    stage: 'open',
     priority: 'critical',
     targetDate: daysFromToday(14),
   }),
@@ -533,7 +547,7 @@ const requirementSeeds = [
     numberOfPositions: 3,
     recruiterId: 'u-jagdish',
     openings: 3,
-    stage: 'Open',
+    stage: 'open',
     priority: 'medium',
     targetDate: daysFromToday(40),
   }),
@@ -1045,9 +1059,9 @@ const reconcileRecruitmentLinks = () => {
         const convertRequirement = (item: Requirement, index: number): Requirement => {
           const oldStage = String((item as unknown as { status?: string }).status ?? item.stage ?? 'open').toLowerCase()
           const stage: Requirement['stage'] =
-            oldStage === 'closed' || oldStage === 'filled' ? 'Closed'
-              : oldStage === 'on_hold' || oldStage === 'hold' ? 'Hold'
-                : 'Open'
+            oldStage === 'closed' || oldStage === 'filled' ? 'closed'
+              : oldStage === 'on_hold' || oldStage === 'hold' ? 'hold'
+                : 'open'
           const oldPriority = String((item as unknown as { priority?: string }).priority ?? item.priorityLevel ?? 'medium').toLowerCase()
           const priorityLevel: Requirement['priorityLevel'] =
             oldPriority === 'urgent' || oldPriority === 'critical' ? 'Critical'
