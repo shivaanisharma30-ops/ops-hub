@@ -1,0 +1,14 @@
+[functions.create-signature-request]
+verify_jwt = false
+
+[functions.get-signing-link]
+verify_jwt = false
+
+[functions.get-sender-view]
+verify_jwt = false
+
+[functions.void-signature-request]
+verify_jwt = false
+
+[functions.signature-provider-webhook]
+verify_jwt = false

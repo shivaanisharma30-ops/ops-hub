@@ -9,30 +9,31 @@
 @theme {
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  --color-brand-50: #eef2ff;
-  --color-brand-100: #e0e7ff;
-  --color-brand-500: #5b5bd6;
-  --color-brand-600: #4b44c8;
-  --color-brand-700: #3d37a6;
+  --color-brand-50: #edf4ff;
+  --color-brand-100: #dbe9ff;
+  --color-brand-500: #0562ef;
+  --color-brand-600: #0562ef;
+  --color-brand-700: #0450c4;
 
-  --color-ink-900: #1f2433;
-  --color-ink-700: #3b4256;
-  --color-ink-500: #676f85;
-  --color-ink-400: #8b92a6;
+  --color-ink-900: #0b1015;
+  --color-ink-700: #3a5f80;
+  --color-ink-500: #66758a;
+  --color-ink-400: #98a3b3;
 
-  --color-canvas: #f5f6fa;
+  --color-canvas: #f7f9fc;
   --color-surface: #ffffff;
-  --color-line: #e4e6ee;
-  --color-sidebar: #1e1f2e;
+  --color-line: #c5dbf2;
+  --color-line-subtle: #e2e8f0;
+  --color-sidebar: #ffffff;
 
-  /* Status tones (monday-style full-cell colours) */
-  --color-tone-green: #00a66e;
-  --color-tone-orange: #f59f0a;
-  --color-tone-red: #e2445c;
-  --color-tone-blue: #2e7ff1;
-  --color-tone-purple: #8e5bd6;
-  --color-tone-gray: #a4a9b8;
-  --color-tone-teal: #0aa5a5;
+  /* Status tones remain semantic and do not replace the Derisk360 brand blue. */
+  --color-tone-green: #168a62;
+  --color-tone-orange: #c47b22;
+  --color-tone-red: #c23b4f;
+  --color-tone-blue: #0562ef;
+  --color-tone-purple: #6e5cc2;
+  --color-tone-gray: #7a8699;
+  --color-tone-teal: #167b86;
 }
 
 html,
@@ -43,4 +44,34 @@ body,
 
 body {
   @apply bg-canvas text-ink-900 font-sans antialiased;
+  letter-spacing: -0.01em;
+}
+
+button,
+input,
+textarea,
+select {
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(.4, 0, .2, 1);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--color-brand-100);
+  color: var(--color-ink-900);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }

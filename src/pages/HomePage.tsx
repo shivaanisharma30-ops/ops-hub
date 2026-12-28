@@ -30,9 +30,10 @@ export function HomePage() {
   const hour = new Date().getHours()
 
   return (
-    <div className="space-y-6 px-8 py-8">
+    <div className="mx-auto w-full max-w-[1600px] space-y-6 px-4 py-6 md:px-8 md:py-8">
       <div>
-        <h1 className="text-2xl font-semibold">
+        <p className="mb-1 text-xs font-semibold uppercase tracking-[0.12em] text-brand-600">Operations overview</p>
+        <h1 className="text-2xl font-semibold tracking-[-0.025em]">
           Good {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, {user.name}
         </h1>
         <p className="text-sm text-ink-500">Here's what needs attention across operations.</p>

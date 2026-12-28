@@ -18,9 +18,9 @@ export function Card({
   padded?: boolean
 }) {
   return (
-    <section className={cn('rounded-xl border border-line bg-surface', className)}>
+    <section className={cn('rounded-lg border border-line-subtle bg-surface', className)}>
       {(title || action) && (
-        <header className="flex items-center justify-between border-b border-line px-4 py-3">
+        <header className="flex items-center justify-between border-b border-line-subtle px-4 py-3">
           <h3 className="text-sm font-semibold text-ink-900">{title}</h3>
           {action}
         </header>
@@ -44,7 +44,7 @@ export function StatCard({
   tone?: Tone
 }) {
   return (
-    <div className="flex items-start gap-3 rounded-xl border border-line bg-surface p-4">
+    <div className="flex items-start gap-3 rounded-lg border border-line-subtle bg-surface p-4 shadow-[0_1px_2px_rgba(11,16,21,0.03)]">
       {Icon && (
         <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg', TONE_SOFT[tone])}>
           <Icon size={18} />

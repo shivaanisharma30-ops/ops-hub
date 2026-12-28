@@ -27,7 +27,7 @@ export function Modal({
   if (!open) return null
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-ink-900/40 p-4"
+      className="fixed inset-0 z-50 grid place-items-center bg-ink-900/30 p-4 backdrop-blur-[2px]"
       onMouseDown={onClose}
     >
       <div

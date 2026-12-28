@@ -4,10 +4,10 @@ import { cn } from '@/core/utils'
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger'
 
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-brand-600 text-white hover:bg-brand-700',
-  secondary: 'bg-surface text-ink-700 border border-line hover:bg-canvas',
-  ghost: 'text-ink-700 hover:bg-ink-900/5',
-  danger: 'bg-tone-red text-white hover:opacity-90',
+  primary: 'bg-brand-600 text-white shadow-sm hover:bg-brand-700 active:bg-brand-700',
+  secondary: 'bg-surface text-ink-700 border border-line-subtle hover:border-line hover:bg-canvas',
+  ghost: 'text-ink-700 hover:bg-canvas',
+  danger: 'bg-tone-red text-white hover:brightness-95 active:brightness-90',
 }
 
 export function Button({
@@ -26,7 +26,7 @@ export function Button({
     <button
       type="button"
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer',
+        'inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-all disabled:cursor-not-allowed disabled:opacity-45',
         size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-9 px-3.5 text-sm',
         VARIANTS[variant],
         className,

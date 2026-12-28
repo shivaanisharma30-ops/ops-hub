@@ -12,6 +12,8 @@ export interface ModulePage {
   path: string
   /** Tab label. Omit to hide from tabs (e.g. a detail page 'candidates/:id'). */
   label?: string
+  /** Optional navigation group. Used by large umbrella modules to group tabs. */
+  group?: string
   element: ReactNode | ComponentType
   /** Optional extra permission needed for this page. */
   permission?: string
