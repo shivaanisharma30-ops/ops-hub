@@ -1,19 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { BellPlus, CalendarDays, Clock } from 'lucide-react'
-import {
-  BoardToolbar,
-  Button,
-  Field,
-  Input,
-  Modal,
-  Select,
-  StatCard,
-  Textarea,
-} from '@/components/ui'
+import { BoardToolbar, Button, Field, Input, Modal, Select, StatCard, Textarea } from '@/components/ui'
+import { Can } from '@/core/auth/Can'
 import { useCurrentUser } from '@/core/auth/authStore'
-import { useCan } from '@/core/auth/authStore'
-import { userById } from '@/core/auth/users'
 import { categoryById } from '@/core/reminders/categories'
 import { useReminders } from '@/core/reminders/reminderStore'
 import { todayStr, uid } from '@/core/utils'
@@ -23,7 +12,6 @@ import {
   useCandidates,
   useInterviews,
   useRequirements,
-  useSubmissions,
   getCandidateById,
   getClientById,
   getRequirementById,
@@ -31,445 +19,281 @@ import {
   type InterviewAttachment,
   type InterviewAttachmentLabel,
 } from '@/modules/recruitment/data'
-import { downloadInvitationIcs, scheduleInterview, type InvitationDetails } from '@/modules/recruitment/scheduling'
+import { FileUpload } from '@/modules/recruitment/components/FileUpload'
 import { deleteRecruitmentFile, getRecruitmentFile, storeRecruitmentFile } from '@/modules/recruitment/cvStorage'
 
-type PanelMember = { name: string; email: string }
-
-type ScheduleDraft = {
+type Draft = {
   candidateId: string
   requirementId: string
   round: number
   roundType: Interview['roundType']
+  mode: Interview['mode']
   date: string
   time: string
   duration: number
+  interviewers: string
   interviewPanelName: string
-  panelMembers: PanelMember[]
-  candidateEmail: string
-  platform: Interview['platform']
-  meetingLink: string
-  body: string
-  attachments: InterviewAttachment[]
   status: Interview['status']
+  outcome: Interview['outcome']
+  feedback: string
   commentSection: string
+  meetingLink: string
+  attachments: InterviewAttachment[]
 }
 
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const roundOptions = INTERVIEW_ROUND_TYPES
-const statusOrder: Interview['status'][] = ['select', 'rescheduled', 'on_hold', 'no_show', 'reject', 'drop']
-const statusLabel = (status: Interview['status']) => INTERVIEW_STATUSES.find((item) => item.value === status)?.label ?? '-'
+const emptyDraft: Draft = {
+  candidateId: '', requirementId: '', round: 1, roundType: 'hr', mode: 'video', date: '', time: '',
+  duration: 60, interviewers: '', interviewPanelName: '', status: 'scheduled', outcome: 'pending',
+  feedback: '', commentSection: '', meetingLink: '', attachments: [],
+}
 
-const toLocalInput = (value: string) => (value ? value.slice(0, 16) : '')
-const splitDateTime = (value: string) => ({
-  date: value?.slice(0, 10) ?? '',
-  time: value?.slice(11, 16) ?? '',
-})
-const formatDisplayDate = (date: string) => {
+const formatDate = (date: string) => {
   if (!date) return '-'
   const parsed = new Date(`${date}T12:00:00`)
   return Number.isNaN(parsed.getTime()) ? '-' : parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 }
-const displayTime = (scheduledAt: string) => {
-  if (!scheduledAt) return '-'
+const formatTime = (scheduledAt: string) => {
   const value = scheduledAt.slice(11, 16)
   if (!value) return '-'
-  const [hour, minute] = value.split(':').map(Number)
-  const suffix = hour >= 12 ? 'PM' : 'AM'
-  const displayHour = hour % 12 || 12
-  return `${displayHour}:${String(minute).padStart(2, '0')} ${suffix}`
+  const [h, m] = value.split(':').map(Number)
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`
 }
-
-const recruiterName = (recruiterId: string) => userById(recruiterId)?.name ?? (recruiterId ? recruiterId : '-')
-
-const emptyPanel = (): PanelMember => ({ name: '', email: '' })
+const formatSize = (size?: number) => size ? `${(size / 1024).toFixed(1)} KB` : '-'
+const statusLabel = (status: Interview['status']) => INTERVIEW_STATUSES.find((item) => item.value === status)?.label ?? '-'
 
 export function Interviews() {
   const me = useCurrentUser()
-  const canViewAttachments = useCan('recruitment.candidate_document.view')
   const interviews = useInterviews((state) => state.items)
   const addInterview = useInterviews((state) => state.add)
   const updateInterview = useInterviews((state) => state.update)
   const candidates = useCandidates((state) => state.items)
   const updateCandidate = useCandidates((state) => state.update)
   const requirements = useRequirements((state) => state.items)
-  const submissions = useSubmissions((state) => state.items)
   const reminders = useReminders((state) => state.items)
-
-  const [q, setQ] = useState('')
-  const [notice, setNotice] = useState('')
-  const [scheduleOpen, setScheduleOpen] = useState(false)
-  const [scheduleEditing, setScheduleEditing] = useState<Interview>()
-  const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraft>({
-    candidateId: '',
-    requirementId: '',
-    round: 1,
-    roundType: 'hr',
-    date: '',
-    time: '',
-    duration: 60,
-    interviewPanelName: '',
-    panelMembers: [emptyPanel()],
-    candidateEmail: '',
-    platform: 'Teams',
-    meetingLink: '',
-    body: '',
-    attachments: [],
-    status: 'select',
-    commentSection: '',
-  })
-  const [scheduleError, setScheduleError] = useState('')
-  const [bodyTouched, setBodyTouched] = useState(false)
-  const [newAttachmentFiles, setNewAttachmentFiles] = useState<Partial<Record<InterviewAttachmentLabel, File>>>({})
-  const [removedAttachmentIds, setRemovedAttachmentIds] = useState<string[]>([])
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState<Interview>()
   const [viewing, setViewing] = useState<Interview>()
-  const [attachmentPreview, setAttachmentPreview] = useState<{ label: InterviewAttachmentLabel; name: string; url: string; type: string }>()
+  const [draft, setDraft] = useState<Draft>(emptyDraft)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [newFiles, setNewFiles] = useState<File[]>([])
 
-  const visibleSubmissionIds = useMemo(
-    () => new Set(submissions.filter((submission) => {
-      if (me.role === 'recruiter') return submission.recruiterId === me.id
-      if (me.role === 'senior_recruiter') return submission.recruiterId === 'u-jagdish' || submission.recruiterId === 'u-soundarya'
-      return true
-    }).map((submission) => submission.id)),
-    [submissions, me.role, me.id],
-  )
-  const submissionById = (id: string) => submissions.find((submission) => submission.id === id)
-  const visibleInterviews = interviews.filter((interview) => visibleSubmissionIds.has(interview.submissionId))
-
-  const scheduleSubmission = (candidateId: string, requirementId: string) =>
-    submissions.find((submission) => submission.candidateId === candidateId && submission.requirementId === requirementId)
-
-  const openSchedule = (interview?: Interview) => {
-    const submission = interview ? submissionById(interview.submissionId) : undefined
-    const candidate = submission ? getCandidateById(submission.candidateId) : undefined
-    const requirement = submission ? getRequirementById(submission.requirementId) : undefined
-    const dateTime = splitDateTime(interview?.scheduledAt ?? '')
-    setScheduleEditing(interview)
-    setScheduleDraft({
-      candidateId: candidate?.id ?? '',
-      requirementId: requirement?.id ?? '',
-      round: interview?.round ?? 1,
-      roundType: interview?.roundType ?? 'hr',
-      date: dateTime.date,
-      time: dateTime.time,
-      duration: interview?.duration ?? 60,
-      interviewPanelName: interview?.interviewPanelName ?? '',
-      panelMembers: interview?.panelMembers?.length ? interview.panelMembers.map((member) => ({ ...member })) : [emptyPanel()],
-      candidateEmail: candidate?.emailId ?? '',
-      platform: interview?.platform ?? 'Teams',
-      meetingLink: interview?.meetingLink ?? '',
-      body: '',
-      attachments: interview?.attachments?.map((attachment) => ({ ...attachment })) ?? [],
-      status: interview?.status ?? 'select',
-      commentSection: interview?.commentSection ?? '',
-    })
-    setBodyTouched(false)
-    setNewAttachmentFiles({})
-    setRemovedAttachmentIds([])
-    setScheduleError('')
-    setScheduleOpen(true)
-  }
-
-  const scheduleCandidate = getCandidateById(scheduleDraft.candidateId)
-  const scheduleRequirement = getRequirementById(scheduleDraft.requirementId)
-  const scheduleSubmissionRow = scheduleSubmission(scheduleDraft.candidateId, scheduleDraft.requirementId)
-  const scheduleConflict = Boolean(
-    scheduleDraft.candidateId
-    && scheduleDraft.date
-    && scheduleDraft.time
-    && interviews.some((interview) => {
-      if (scheduleEditing?.id === interview.id) return false
-      const submission = submissionById(interview.submissionId)
-      return submission?.candidateId === scheduleDraft.candidateId
-        && toLocalInput(interview.scheduledAt) === `${scheduleDraft.date}T${scheduleDraft.time}`
-    }),
-  )
-  const scheduleClient = scheduleRequirement
-    ? getClientById(scheduleRequirement.clientId)?.companyName ?? scheduleRequirement.clientName ?? scheduleRequirement.client ?? '-'
+  const candidateOptions = candidates.map((candidate) => ({
+    value: candidate.id,
+    label: candidate.candidateName || candidate.name || 'Candidate',
+  }))
+  const selectedCandidate = getCandidateById(draft.candidateId)
+  const roleRequirementId = selectedCandidate?.requirementId || draft.requirementId
+  const resolvedRequirement = getRequirementById(roleRequirementId)
+  const clientName = resolvedRequirement
+    ? getClientById(resolvedRequirement.clientId)?.companyName || resolvedRequirement.clientName || resolvedRequirement.client || '-'
     : '-'
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local time'
-  const subject = `Interview: ${scheduleCandidate?.candidateName || scheduleCandidate?.name || '-'} - ${scheduleRequirement?.title || '-'} (${scheduleRequirement?.roleId || '-'}) - ${scheduleClient}`
-  const defaultBody = [
-    `Candidate: ${scheduleCandidate?.candidateName || scheduleCandidate?.name || '-'}`,
-    `Role: ${scheduleRequirement?.title || '-'}`,
-    `Role ID: ${scheduleRequirement?.roleId || '-'}`,
-    `Client: ${scheduleClient}`,
-    `Round: ${scheduleDraft.round} (${roundOptions.find((item) => item.value === scheduleDraft.roundType)?.label ?? '-'})`,
-    `Date: ${formatDisplayDate(scheduleDraft.date)}`,
-    `Time: ${scheduleDraft.time || '-'} (${timezone})`,
-    `Interview panel: ${scheduleDraft.interviewPanelName || '-'}`,
-    `Panel members: ${scheduleDraft.panelMembers.filter((member) => member.name || member.email).map((member) => `${member.name || '-'} (${member.email || '-'})`).join(', ') || '-'}`,
-    `Recruiter: ${recruiterName(scheduleSubmissionRow?.recruiterId ?? scheduleEditing?.recruiterId ?? me.id)}`,
-    '',
-    'Please reply to confirm.',
-  ].join('\n')
 
-  useEffect(() => {
-    if (scheduleOpen && !bodyTouched) {
-      setScheduleDraft((previous) => ({ ...previous, body: defaultBody }))
-    }
-  }, [defaultBody, scheduleOpen, bodyTouched])
-
-  const ensureScheduleInterview = async (invitationStatus: Interview['invitationStatus']) => {
-    if (!scheduleSubmissionRow || !scheduleDraft.date || !scheduleDraft.time) {
-      setScheduleError('Choose a candidate, requirement, date and time.')
-      return undefined
-    }
-    if (!scheduleDraft.candidateEmail || !emailPattern.test(scheduleDraft.candidateEmail)) {
-      setScheduleError('Enter a valid candidate email.')
-      return undefined
-    }
-    if (scheduleDraft.panelMembers.some((member) => (member.email || member.name) && (!member.email || !emailPattern.test(member.email)))) {
-      setScheduleError('Enter a valid email for each panel member.')
-      return undefined
-    }
-    for (const id of removedAttachmentIds) await deleteRecruitmentFile(id)
-    const storedAttachments: InterviewAttachment[] = scheduleDraft.attachments
-      .filter((attachment) => !removedAttachmentIds.includes(attachment.fileId))
-    for (const label of ['Screenshot', 'Recording', 'Transcript'] as InterviewAttachmentLabel[]) {
-      const file = newAttachmentFiles[label]
-      if (!file) continue
-      const id = `interview-${uid()}`
-      await storeRecruitmentFile(id, file)
-      storedAttachments.push({
-        label,
-        fileName: file.name,
-        fileSize: file.size,
-        fileType: file.type,
-        fileId: id,
-      })
-    }
-    setNewAttachmentFiles({})
-    setRemovedAttachmentIds([])
-    const scheduledAt = `${scheduleDraft.date}T${scheduleDraft.time}:00`
-    const fields = {
-      submissionId: scheduleSubmissionRow.id,
-      round: Number(scheduleDraft.round),
-      roundType: scheduleDraft.roundType,
-      scheduledAt,
-      duration: scheduleDraft.duration,
-      interviewPanelName: scheduleDraft.interviewPanelName,
-      panelMembers: scheduleDraft.panelMembers.filter((member) => member.name || member.email),
-      status: scheduleEditing?.status === 'rescheduled' ? 'rescheduled' as const : scheduleDraft.status,
-      commentSection: scheduleDraft.commentSection,
-      recruiterId: scheduleSubmissionRow.recruiterId,
-      platform: scheduleDraft.platform,
-      invitationStatus,
-      meetingLink: scheduleDraft.meetingLink,
-      attachments: storedAttachments,
-    }
-    if (scheduleEditing) {
-      updateInterview(scheduleEditing.id, fields)
-      if (scheduleCandidate && (scheduleCandidate.status === 'new' || scheduleCandidate.status === 'screening')) updateCandidate(scheduleCandidate.id, { status: 'shortlisted' })
-      return scheduleEditing
-    }
-    const created = addInterview(fields)
-    if (scheduleCandidate && (scheduleCandidate.status === 'new' || scheduleCandidate.status === 'screening')) updateCandidate(scheduleCandidate.id, { status: 'shortlisted' })
-    setScheduleEditing(created)
-    return created
+  const openForm = (interview?: Interview, nextRound?: Interview) => {
+    const source = interview ?? nextRound
+    const dateTime = source?.scheduledAt ? { date: source.scheduledAt.slice(0, 10), time: source.scheduledAt.slice(11, 16) } : { date: '', time: '' }
+    setEditing(interview)
+    setDraft(source ? {
+      candidateId: source.candidateId,
+      requirementId: source.requirementId,
+      round: nextRound ? source.round + 1 : source.round,
+      roundType: source.roundType,
+      mode: source.mode,
+      date: nextRound ? '' : dateTime.date,
+      time: nextRound ? '' : dateTime.time,
+      duration: source.duration,
+      interviewers: source.interviewers.join(', '),
+      interviewPanelName: nextRound ? '' : source.interviewPanelName,
+      status: nextRound ? 'scheduled' : source.status,
+      outcome: nextRound ? 'pending' : source.outcome,
+      feedback: nextRound ? '' : source.feedback,
+      commentSection: nextRound ? '' : source.commentSection,
+      meetingLink: nextRound ? '' : source.meetingLink,
+      attachments: nextRound ? [] : source.attachments ?? [],
+    } : emptyDraft)
+    setNewFiles([])
+    setError('')
+    setOpen(true)
   }
 
-  const invitationDetails = (): InvitationDetails | undefined => {
-    if (!scheduleDraft.date || !scheduleDraft.time) return undefined
-    const start = new Date(`${scheduleDraft.date}T${scheduleDraft.time}:00`)
-    const end = new Date(start.getTime() + scheduleDraft.duration * 60 * 1000)
-    const local = (date: Date) => {
-      const pad = (value: number) => String(value).padStart(2, '0')
-      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00`
-    }
+  const rowData = useMemo(() => interviews.map((interview) => {
+    const candidate = getCandidateById(interview.candidateId)
+    const requirement = getRequirementById(interview.requirementId)
+    const client = requirement ? getClientById(requirement.clientId)?.companyName || requirement.clientName || requirement.client || '-' : '-'
     return {
-      subject,
-      body: scheduleDraft.body || defaultBody,
-      start: local(start),
-      end: local(end),
-      attendees: [scheduleDraft.candidateEmail, ...scheduleDraft.panelMembers.map((member) => member.email).filter(Boolean)],
+      interview,
+      candidateName: candidate?.candidateName || candidate?.name || '-',
+      roleId: requirement?.roleId || '-',
+      roleName: requirement?.title || '-',
+      client,
+      interviewers: interview.interviewers.join(', ') || '-',
     }
-  }
+  }), [interviews])
 
-  const openInvitation = async (platform: 'Teams' | 'Outlook') => {
-    await ensureScheduleInterview('prepared')
-    const details = invitationDetails()
-    if (details) scheduleInterview(platform, details)
-  }
-
-  const downloadIcs = async () => {
-    await ensureScheduleInterview('prepared')
-    const details = invitationDetails()
-    if (details) downloadInvitationIcs(details)
-  }
-
-  const markSent = async () => {
-    const saved = await ensureScheduleInterview('sent')
-    if (saved) setNotice('Invitation marked as sent.')
-  }
-
-  const copyInvitation = async () => {
-    const details = invitationDetails()
-    if (!details) return
-    await navigator.clipboard.writeText(`Subject: ${details.subject}\n\nAttendees: ${details.attendees.join(', ')}\n\n${details.body}`)
-  }
-
-  const formatSize = (size?: number) => size ? `${(size / 1024).toFixed(1)} KB` : '-'
-
-  const openAttachment = async (attachment: InterviewAttachment) => {
-    const blob = await getRecruitmentFile(attachment.fileId)
-    if (!blob) {
-      setNotice('Attachment file was not found in browser storage.')
-      return
-    }
-    const url = URL.createObjectURL(blob)
-    if (attachment.label === 'Screenshot' || attachment.label === 'Recording') {
-      setAttachmentPreview({ label: attachment.label, name: attachment.fileName, url, type: blob.type || attachment.fileType || '' })
-      return
-    }
-    window.open(url, '_blank', 'noopener,noreferrer')
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
-  }
-
-  const downloadAttachment = async (attachment: InterviewAttachment) => {
-    const blob = await getRecruitmentFile(attachment.fileId)
-    if (!blob) {
-      setNotice('Attachment file was not found in browser storage.')
-      return
-    }
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = attachment.fileName || 'attachment'
-    anchor.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
-  }
+  const visibleRows = rowData.filter((row) => {
+    const haystack = [
+      row.candidateName, row.client, row.roleId, row.roleName, row.interviewers,
+      row.interview.interviewPanelName,
+    ].join(' ').toLowerCase()
+    return haystack.includes(query.toLowerCase())
+  })
 
   const now = new Date()
   const today = todayStr()
-  const sevenDays = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
-  const interviewsToday = visibleInterviews.filter((interview) => interview.scheduledAt.slice(0, 10) === today).length
-  const interviewsNext7 = visibleInterviews.filter((interview) => {
-    const date = new Date(interview.scheduledAt)
-    return date >= now && date <= sevenDays
-  }).length
-  const statusNotSet = visibleInterviews.filter((interview) => interview.status === 'select').length
+  const next7 = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+  const todayCount = interviews.filter((item) => item.scheduledAt.slice(0, 10) === today).length
+  const next7Count = interviews.filter((item) => { const date = new Date(item.scheduledAt); return date >= now && date <= next7 }).length
+  const pendingFeedback = interviews.filter((item) => item.status === 'completed' && !item.feedback.trim()).length
+  const decided = interviews.filter((item) => item.outcome !== 'pending')
+  const passRate = decided.length ? Math.round(decided.filter((item) => item.outcome === 'passed').length / decided.length * 100) : 0
 
-  const rows = visibleInterviews.map((interview) => {
-    const submission = submissionById(interview.submissionId)
-    const candidate = submission ? getCandidateById(submission.candidateId) : undefined
-    const requirement = submission ? getRequirementById(submission.requirementId) : undefined
-    const client = submission ? getClientById(submission.clientId) : undefined
-    return {
-      interview,
-      candidateName: candidate?.candidateName ?? candidate?.name ?? '-',
-      roleId: requirement?.roleId ?? '-',
-      roleName: requirement?.title ?? '-',
-      clientName: client?.companyName ?? requirement?.clientName ?? requirement?.client ?? '-',
-      recruiter: recruiterName(interview.recruiterId),
-      panelMembersText: (interview.panelMembers ?? []).map((member) => `${member.name || '-'} (${member.email || '-'})`).join(', ') || '-',
+  const save = async () => {
+    const requirementId = selectedCandidate?.requirementId || draft.requirementId
+    if (!draft.candidateId) { setError('Candidate is required.'); return }
+    if (!requirementId) { setError('Requirement is required.'); return }
+    if (!draft.date || !draft.time) { setError('Interview date and time are required.'); return }
+    if (draft.meetingLink && !/^https?:\/\//i.test(draft.meetingLink)) { setError('Meeting Link must start with http:// or https://'); return }
+    const scheduledAt = `${draft.date}T${draft.time}:00`
+    const attachments = [...draft.attachments]
+    for (const file of newFiles) {
+      const id = `interview-${uid()}`
+      await storeRecruitmentFile(id, file)
+      const lower = file.name.toLowerCase()
+      const label: InterviewAttachmentLabel = /\.(png|jpe?g)$/.test(lower) ? 'Screenshot' : /\.(mp3|m4a|wav|mp4|webm|mov)$/.test(lower) ? 'Recording' : 'Transcript'
+      attachments.push({ fileId: id, fileName: file.name, fileSize: file.size, fileType: file.type, label, uploadedAt: new Date().toISOString() } as InterviewAttachment)
     }
-  })
-  const searched = rows.filter((row) => {
-    const haystack = `${row.candidateName} ${row.roleId} ${row.roleName} ${row.clientName} ${row.interview.interviewPanelName} ${row.panelMembersText} ${row.recruiter}`.toLowerCase()
-    return haystack.includes(q.toLowerCase())
-  })
+    const fields = {
+      candidateId: draft.candidateId,
+      requirementId,
+      round: Number(draft.round),
+      roundType: draft.roundType,
+      mode: draft.mode,
+      scheduledAt,
+      duration: draft.duration,
+      interviewers: draft.interviewers.split(',').map((item) => item.trim()).filter(Boolean),
+      interviewPanelName: draft.interviewPanelName,
+      status: draft.status,
+      outcome: draft.outcome,
+      feedback: draft.feedback,
+      commentSection: draft.commentSection,
+      recruiterId: editing?.recruiterId ?? me.id,
+      meetingLink: draft.meetingLink,
+      attachments,
+    }
+    if (editing) updateInterview(editing.id, fields)
+    else addInterview(fields)
+    const candidate = getCandidateById(draft.candidateId)
+    if (candidate && (candidate.status === 'new' || candidate.status === 'screening')) updateCandidate(candidate.id, { status: 'shortlisted' })
+    setOpen(false)
+    setNotice(editing ? 'Interview updated.' : 'Interview scheduled.')
+  }
 
-  const hasReminder = (interview: Interview) => reminders.some((reminder) => reminder.link === `/recruitment/interviews#${interview.id}`)
+  const removeAttachment = async (attachment: InterviewAttachment) => {
+    await deleteRecruitmentFile(attachment.fileId)
+    setDraft((previous) => ({ ...previous, attachments: previous.attachments.filter((item) => item.fileId !== attachment.fileId) }))
+  }
+
+  const openAttachment = async (attachment: InterviewAttachment) => {
+    const blob = await getRecruitmentFile(attachment.fileId)
+    if (!blob) { setNotice('Attachment file was not found in browser storage.'); return }
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank', 'noopener,noreferrer')
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }
+  const downloadAttachment = async (attachment: InterviewAttachment) => {
+    const blob = await getRecruitmentFile(attachment.fileId)
+    if (!blob) { setNotice('Attachment file was not found in browser storage.'); return }
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = attachment.fileName
+    anchor.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const reminderExists = (interview: Interview) => reminders.some((item) => item.link === `/recruitment/interviews#${interview.id}`)
   const addReminder = (interview: Interview) => {
-    const submission = submissionById(interview.submissionId)
-    const candidate = getCandidateById(submission?.candidateId)
+    const candidate = getCandidateById(interview.candidateId)
     useReminders.getState().add({
       title: `Interview in 24 hours: ${candidate?.candidateName || candidate?.name || 'Candidate'}`,
-      category: 'hr',
-      dueDate: interview.scheduledAt.slice(0, 10),
-      intervals: categoryById('hr').intervals,
-      ownerId: interview.recruiterId,
-      escalateToId: 'u-soundarya',
-      module: 'recruitment',
-      status: 'open',
-      priority: 'high',
-      link: `/recruitment/interviews#${interview.id}`,
+      category: 'hr', dueDate: interview.scheduledAt.slice(0, 10), intervals: categoryById('hr').intervals,
+      ownerId: interview.recruiterId, escalateToId: 'u-soundarya', module: 'recruitment',
+      status: 'open', priority: 'high', link: `/recruitment/interviews#${interview.id}`,
     })
   }
 
-  const columns: Array<[string, string]> = [
-    ['Candidate', '190px'], ['Role ID', '120px'], ['Role Name', '180px'], ['Client', '170px'], ['Round', '90px'], ['Round Type', '130px'], ['Interview Date', '150px'], ['Interview Time', '130px'], ['Interview Panel Name', '190px'], ['Panel Members', '260px'], ['Platform', '120px'], ['Invitation Status', '150px'], ['Meeting Link', '160px'], ['Attachments', '140px'], ['Recruiter', '140px'], ['Status', '140px'], ['Comment Section', '260px'], ['Actions', '150px'],
+  const handleFiles = (files: File[]) => {
+    setError('')
+    const accepted = /\.(png|jpe?g|mp3|m4a|wav|mp4|webm|mov|pdf|docx?|txt|vtt|srt)$/i
+    if (draft.attachments.length + newFiles.length + files.length > 5) { setError('A maximum of 5 files is allowed per interview.'); return }
+    for (const file of files) {
+      if (!accepted.test(file.name)) { setError('One or more files have an unsupported type.'); return }
+      if (file.size > 50 * 1024 * 1024) { setError(`${file.name} exceeds 50 MB.`); return }
+    }
+    setNewFiles((previous) => [...previous, ...files])
+  }
+
+  const statusOrder: Interview['status'][] = ['scheduled', 'rescheduled', 'completed', 'no_show', 'cancelled']
+  const statusLabelByStatus = (status: Interview['status']) => ({ scheduled: 'Scheduled', rescheduled: 'Rescheduled', completed: 'Completed', no_show: 'No Show', cancelled: 'Cancelled' }[status])
+  const conflict = draft.candidateId && draft.date && draft.time && interviews.some((item) =>
+    item.id !== editing?.id && item.candidateId === draft.candidateId && `${draft.date}T${draft.time}` === item.scheduledAt.slice(0, 16))
+
+  const columns = [
+    ['Candidate', '190px'], ['Role ID', '120px'], ['Role Name', '180px'], ['Client', '170px'], ['Round', '90px'], ['Round Type', '130px'],
+    ['Mode', '120px'], ['Interview Date', '150px'], ['Interview Time', '130px'], ['Interviewers', '220px'], ['Interview Panel Name', '190px'],
+    ['Status', '140px'], ['Outcome', '130px'], ['Feedback', '220px'], ['Comment Section', '260px'], ['Meeting Link', '160px'], ['Attachments', '140px'], ['Actions', '180px'],
   ]
 
   return (
     <>
       {notice && <p className="mb-3 text-sm text-tone-green" role="status">{notice}</p>}
-      <div className="mb-4 grid gap-3 md:grid-cols-3">
-        <StatCard label="Interviews today" value={interviewsToday} icon={CalendarDays} tone="blue" />
-        <StatCard label="Interviews in the next 7 days" value={interviewsNext7} icon={Clock} tone="teal" />
-        <StatCard label="Status not set (Select)" value={statusNotSet} icon={CalendarDays} tone="orange" />
+      <div className="mb-4 grid gap-3 md:grid-cols-4">
+        <StatCard label="Interviews today" value={todayCount} icon={CalendarDays} tone="blue" />
+        <StatCard label="Interviews in next 7 days" value={next7Count} icon={Clock} tone="teal" />
+        <StatCard label="Pending feedback" value={pendingFeedback} icon={Clock} tone="orange" />
+        <StatCard label="Pass rate" value={`${passRate}%`} icon={CalendarDays} tone="green" />
       </div>
-      <BoardToolbar search={q} onSearch={setQ} newLabel="Schedule Interview" onNew={() => openSchedule()} />
-      <div className="max-w-full overflow-x-scroll rounded-lg border border-line" style={{ scrollbarWidth: 'thin' }}>
+      <BoardToolbar search={query} onSearch={setQuery} newLabel="Schedule Interview" onNew={() => openForm()} />
+      <div className="max-w-full overflow-x-scroll rounded-lg border border-line" style={{ scrollbarWidth: 'thin', scrollbarGutter: 'stable' }}>
         {statusOrder.map((status) => {
-          const grouped = searched.filter((row) => row.interview.status === status)
-          if (!grouped.length) return null
+          const grouped = visibleRows.filter((row) => row.interview.status === status)
           return (
             <section key={status}>
               <div className="sticky left-0 border-b border-line bg-canvas px-4 py-3 font-semibold text-ink-900">
-                {statusLabel(status)} ({grouped.length})
+                {statusLabelByStatus(status)} ({grouped.length})
               </div>
               <table className="w-max border-collapse text-sm">
                 <thead className="sticky top-0 z-20">
-                  <tr>
-                    {columns.map(([label, width]) => (
-                      <th key={label} className={`border-b border-line bg-surface px-4 py-3 text-left text-xs font-semibold whitespace-nowrap ${label === 'Candidate' ? 'sticky left-0 z-30' : ''} ${label === 'Actions' ? 'sticky right-0 z-30' : ''}`} style={{ minWidth: width }}>{label}</th>
-                    ))}
-                  </tr>
+                  <tr>{columns.map(([label, width]) => <th key={label} style={{ minWidth: width }} className={`border-b border-line bg-surface px-4 py-3 text-left text-xs font-semibold whitespace-nowrap ${label === 'Candidate' ? 'sticky left-0 z-30' : ''} ${label === 'Actions' ? 'sticky right-0 z-30' : ''}`}>{label}</th>)}</tr>
                 </thead>
                 <tbody>
-                  {grouped.map((row) => {
-                    const interview = row.interview
+                  {grouped.map(({ interview, candidateName, roleId, roleName, client, interviewers }) => {
                     const scheduled = new Date(interview.scheduledAt).getTime()
-                    const within24h = scheduled >= now.getTime() && scheduled - now.getTime() <= 24 * 60 * 60 * 1000
+                    const within24 = scheduled >= now.getTime() && scheduled - now.getTime() <= 24 * 60 * 60 * 1000
                     const values: Record<string, ReactNode> = {
-                      Candidate: row.candidateName,
-                      'Role ID': row.roleId,
-                      'Role Name': row.roleName,
-                      Client: row.clientName,
-                      Round: `R${interview.round}`,
-                      'Round Type': roundOptions.find((item) => item.value === interview.roundType)?.label ?? '-',
-                      'Interview Date': formatDisplayDate(interview.scheduledAt.slice(0, 10)),
-                      'Interview Time': displayTime(interview.scheduledAt),
-                      'Interview Panel Name': interview.interviewPanelName || '-',
-                      'Panel Members': row.panelMembersText,
-                      Platform: interview.platform || '-',
-                      'Invitation Status': interview.invitationStatus || '-',
-                      'Meeting Link': interview.meetingLink ? <a className="text-brand-600 underline" href={interview.meetingLink} target="_blank" rel="noreferrer">Join</a> : '-',
-                      Attachments: (
-                        <div className="flex items-center gap-1 whitespace-nowrap">
-                          <span>{(interview.attachments ?? []).length}</span>
-                          <Button size="sm" variant="secondary" onClick={() => setViewing(interview)}>View</Button>
-                        </div>
-                      ),
-                      Recruiter: row.recruiter,
-                      Status: (
-                        <div className="flex items-center gap-2">
-                          <span className={`inline-flex h-6 items-center rounded-full px-2 text-xs ${status === 'reject' ? 'bg-tone-red text-white' : status === 'on_hold' || status === 'no_show' ? 'bg-tone-orange text-white' : status === 'rescheduled' ? 'bg-tone-blue text-white' : 'bg-canvas text-ink-700'}`}>{statusLabel(status)}</span>
-                          {status === 'rescheduled' && <Button size="sm" variant="secondary" onClick={() => openSchedule(interview)}>Schedule new time</Button>}
-                          {within24h && (
-                            hasReminder(interview)
-                              ? <span className="text-xs text-tone-green">Reminder set</span>
-                              : <Button size="sm" variant="secondary" icon={<BellPlus size={14} />} onClick={() => addReminder(interview)}>Remind</Button>
-                          )}
-                        </div>
-                      ),
+                      Candidate: candidateName,
+                      'Role ID': roleId, 'Role Name': roleName, Client: client,
+                      Round: `R${interview.round}`, 'Round Type': INTERVIEW_ROUND_TYPES.find((item) => item.value === interview.roundType)?.label ?? '-',
+                      Mode: interview.mode.replace('_', ' '), 'Interview Date': formatDate(interview.scheduledAt.slice(0, 10)),
+                      'Interview Time': formatTime(interview.scheduledAt), Interviewers: interviewers,
+                      'Interview Panel Name': interview.interviewPanelName || '-', Status: statusLabel(interview.status),
+                      Outcome: interview.outcome, Feedback: interview.feedback || '-',
                       'Comment Section': interview.commentSection || '-',
+                      'Meeting Link': interview.meetingLink ? <a href={interview.meetingLink} target="_blank" rel="noopener noreferrer" className="text-brand-600 underline">Join</a> : '-',
+                      Attachments: interview.attachments?.length ? <span>{interview.attachments.length} files</span> : '-',
                       Actions: (
                         <div className="flex gap-1 whitespace-nowrap">
-                          <Button size="sm" variant="secondary" onClick={() => openSchedule(interview)}>Edit</Button>
+                          <Button size="sm" variant="secondary" onClick={() => openForm(interview)}>Edit</Button>
                           <Button size="sm" variant="secondary" onClick={() => setViewing(interview)}>View</Button>
+                          {interview.outcome === 'passed' && <Button size="sm" variant="secondary" onClick={() => openForm(undefined, interview)}>Schedule next round</Button>}
+                          {within24 && (reminderExists(interview) ? <span className="text-xs text-tone-green">Reminder set</span> : <Button size="sm" variant="secondary" icon={<BellPlus size={14} />} onClick={() => addReminder(interview)}>Remind</Button>)}
                         </div>
                       ),
                     }
                     return (
-                      <tr key={interview.id} className="h-14 hover:bg-canvas">
-                        {columns.map(([label, width]) => (
-                          <td key={label} className={`border-b border-line px-4 py-3 align-middle ${label === 'Candidate' ? 'sticky left-0 z-10 bg-surface' : ''} ${label === 'Actions' ? 'sticky right-0 z-10 bg-surface' : ''}`} style={{ minWidth: width }}>
-                            <span className={['Role Name', 'Client', 'Interview Panel Name', 'Panel Members', 'Comment Section'].includes(label) ? 'line-clamp-2' : 'whitespace-nowrap'}>{values[label]}</span>
-                          </td>
-                        ))}
+                      <tr key={interview.id} className={`h-14 ${interview.status === 'completed' && !interview.feedback.trim() ? 'bg-tone-orange/10' : ''}`}>
+                        {columns.map(([label, width]) => <td key={label} style={{ minWidth: width }} className={`border-b border-line px-4 py-3 align-middle ${label === 'Candidate' ? 'sticky left-0 z-10 bg-surface' : ''} ${label === 'Actions' ? 'sticky right-0 z-10 bg-surface' : ''}`}><span className={['Role Name', 'Client', 'Interview Panel Name', 'Comment Section', 'Feedback'].includes(label) ? 'line-clamp-2' : 'whitespace-nowrap'}>{values[label]}</span></td>)}
                       </tr>
                     )
                   })}
@@ -480,134 +304,69 @@ export function Interviews() {
         })}
       </div>
 
-      {viewing && (() => {
-        const submission = submissionById(viewing.submissionId)
-        const candidate = getCandidateById(submission?.candidateId)
-        const requirement = getRequirementById(submission?.requirementId)
-        const client = submission ? getClientById(submission.clientId) : undefined
-        const details: Array<[string, ReactNode]> = [
-          ['Candidate', candidate?.candidateName || candidate?.name || '-'],
-          ['Role ID', requirement?.roleId || '-'],
-          ['Role Name', requirement?.title || '-'],
-          ['Client', client?.companyName || requirement?.clientName || requirement?.client || '-'],
-          ['Round', viewing.round ? `R${viewing.round}` : '-'],
-          ['Interview Date', formatDisplayDate(viewing.scheduledAt?.slice(0, 10) || '')],
-          ['Interview Time', displayTime(viewing.scheduledAt)],
-          ['Duration', viewing.duration ? `${viewing.duration} minutes` : '-'],
-          ['Interview Panel Name', viewing.interviewPanelName || '-'],
-          ['Meeting Link', viewing.meetingLink ? <a className="text-brand-600 underline" href={viewing.meetingLink} target="_blank" rel="noopener noreferrer">Join</a> : '-'],
-          ['Comment Section', <span className="whitespace-pre-wrap">{viewing.commentSection || '-'}</span>],
-        ]
-        return (
-          <Modal open onClose={() => { setViewing(undefined); setAttachmentPreview(undefined) }} title="Interview Details" width="max-w-3xl" footer={<><Button variant="secondary" onClick={() => { setViewing(undefined); setAttachmentPreview(undefined) }}>Close</Button><Button onClick={() => { const interview = viewing; setViewing(undefined); setAttachmentPreview(undefined); openSchedule(interview) }}>Edit</Button></>}>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-              {details.map(([label, value]) => (
-                <div key={label} className={label === 'Comment Section' ? 'col-span-2' : ''}>
-                  <div className="text-xs font-semibold text-ink-500">{label}</div>
-                  <div className="mt-1 text-sm text-ink-900">{value}</div>
-                </div>
-              ))}
-              <div className="col-span-2">
-                <div className="text-xs font-semibold text-ink-500">Attachments</div>
-                <div className="mt-2 space-y-2">
-                  {(viewing.attachments ?? []).map((attachment) => (
-                    <div key={attachment.fileId} className="rounded border border-line px-3 py-2">
-                      {canViewAttachments ? (
-                        <>
-                          <div className="text-sm">{attachment.label}: {attachment.fileName || '-'} ({formatSize(attachment.fileSize)})</div>
-                        <div className="mt-2 flex gap-2">
-                          <Button size="sm" variant="secondary" onClick={() => void openAttachment(attachment)}>View</Button>
-                          <Button size="sm" variant="secondary" onClick={() => void downloadAttachment(attachment)}>Download</Button>
-                        </div>
-                        </>
-                      ) : (
-                        <div className="text-sm">{attachment.fileName || '-'}</div>
-                      )}
-                    </div>
-                  ))}
-                  {!(viewing.attachments?.length) && <div className="text-sm text-ink-500">-</div>}
-                </div>
-              </div>
-            </div>
-            {attachmentPreview && (
-              <div className="mt-4 rounded border border-line p-3">
-                <div className="mb-2 text-sm font-semibold">{attachmentPreview.name}</div>
-                {attachmentPreview.label === 'Screenshot' ? (
-                  <img src={attachmentPreview.url} alt={attachmentPreview.name} className="max-h-96 max-w-full" />
-                ) : (
-                  <video src={attachmentPreview.url} controls className="max-h-96 max-w-full" />
-                )}
-              </div>
-            )}
-          </Modal>
-        )
-      })()}
-
-      <Modal open={scheduleOpen} onClose={() => setScheduleOpen(false)} title="Schedule Interview" width="max-w-4xl" footer={<><Button variant="secondary" onClick={() => setScheduleOpen(false)}>Close</Button><Button onClick={markSent}>Mark invitation as sent</Button></>}>
+      <Modal open={open} onClose={() => setOpen(false)} title={editing ? 'Edit Interview' : 'Schedule Interview'} width="max-w-4xl" footer={<><Button variant="secondary" onClick={() => setOpen(false)}>Close</Button><Button onClick={() => void save()}>{editing ? 'Save' : 'Schedule Interview'}</Button></>}>
         <div className="grid grid-cols-2 gap-4">
-          <Field label="Candidate"><Select value={scheduleDraft.candidateId} placeholder="Select candidate" options={candidates.filter((candidate) => submissions.some((submission) => submission.candidateId === candidate.id)).map((candidate) => ({ value: candidate.id, label: candidate.candidateName || candidate.name || '-' }))} onChange={(event) => { const candidateId = event.target.value; const candidate = getCandidateById(candidateId); const requirementId = scheduleSubmission(candidateId, scheduleDraft.requirementId)?.requirementId ?? submissions.find((submission) => submission.candidateId === candidateId)?.requirementId ?? ''; setScheduleDraft((previous) => ({ ...previous, candidateId, requirementId, candidateEmail: candidate?.emailId ?? '' })) }} /></Field>
-          <Field label="Requirement"><Select value={scheduleDraft.requirementId} placeholder="Select requirement" options={requirements.map((requirement) => ({ value: requirement.id, label: `${requirement.roleId || '-'} · ${requirement.title || '-'}` }))} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, requirementId: event.target.value }))} /></Field>
-          <Field label="Round"><Input type="number" min={1} value={scheduleDraft.round} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, round: Number(event.target.value) }))} /></Field>
-          <Field label="Round type"><Select value={scheduleDraft.roundType} options={roundOptions} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, roundType: event.target.value as Interview['roundType'] }))} /></Field>
-          <Field label="Interview date"><Input type="date" value={scheduleDraft.date} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, date: event.target.value }))} /></Field>
-          <Field label={`Start time (${timezone})`}><Input type="time" value={scheduleDraft.time} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, time: event.target.value }))} /></Field>
-          <Field label="Duration"><Select value={String(scheduleDraft.duration)} options={[30, 45, 60, 90].map((duration) => ({ value: String(duration), label: `${duration} minutes` }))} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, duration: Number(event.target.value) }))} /></Field>
-          <Field label="Platform"><Select value={scheduleDraft.platform} options={[{ value: 'Teams', label: 'Microsoft Teams' }, { value: 'Outlook', label: 'Outlook' }]} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, platform: event.target.value as Interview['platform'] }))} /></Field>
-          <Field label="Interview Panel Name" className="col-span-2"><Input value={scheduleDraft.interviewPanelName} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, interviewPanelName: event.target.value }))} /></Field>
-          <div className="col-span-2 space-y-2">
-            <div className="text-sm font-medium">Panel members</div>
-            {scheduleDraft.panelMembers.map((member, index) => (
-              <div key={index} className="grid grid-cols-[1fr_1fr_auto] gap-2">
-                <Input placeholder="Name" value={member.name} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, panelMembers: previous.panelMembers.map((item, i) => i === index ? { ...item, name: event.target.value } : item) }))} />
-                <Input placeholder="Email" value={member.email} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, panelMembers: previous.panelMembers.map((item, i) => i === index ? { ...item, email: event.target.value } : item) }))} />
-                <Button size="sm" variant="secondary" onClick={() => setScheduleDraft((previous) => ({ ...previous, panelMembers: previous.panelMembers.filter((_, i) => i !== index) }))}>Remove</Button>
+          <Field label="Candidate"><Select value={draft.candidateId} placeholder="Select candidate" options={candidateOptions} onChange={(event) => {
+            const candidate = getCandidateById(event.target.value)
+            setDraft((previous) => ({ ...previous, candidateId: event.target.value, requirementId: candidate?.requirementId || previous.requirementId }))
+          }} /></Field>
+          {!selectedCandidate?.requirementId && <Field label="Requirement"><Select value={draft.requirementId} placeholder="Select requirement" options={requirements.map((item) => ({ value: item.id, label: `${item.roleId || '-'} · ${item.title || '-'}` }))} onChange={(event) => setDraft((previous) => ({ ...previous, requirementId: event.target.value }))} /></Field>}
+          <Field label="Role ID"><Input value={resolvedRequirement?.roleId || '-'} readOnly /></Field>
+          <Field label="Role Name"><Input value={resolvedRequirement?.title || '-'} readOnly /></Field>
+          <Field label="Client"><Input value={clientName} readOnly /></Field>
+          <Field label="Round"><Input type="number" min={1} value={draft.round} onChange={(event) => setDraft((previous) => ({ ...previous, round: Number(event.target.value) }))} /></Field>
+          <Field label="Round Type"><Select value={draft.roundType} options={INTERVIEW_ROUND_TYPES} onChange={(event) => setDraft((previous) => ({ ...previous, roundType: event.target.value as Interview['roundType'] }))} /></Field>
+          <Field label="Mode"><Select value={draft.mode} options={[{ value: 'video', label: 'Video' }, { value: 'phone', label: 'Phone' }, { value: 'in_person', label: 'In person' }]} onChange={(event) => setDraft((previous) => ({ ...previous, mode: event.target.value as Interview['mode'] }))} /></Field>
+          <Field label="Interview Date"><Input type="date" value={draft.date} onChange={(event) => setDraft((previous) => ({ ...previous, date: event.target.value }))} /></Field>
+          <Field label="Time"><Input type="time" value={draft.time} onChange={(event) => setDraft((previous) => ({ ...previous, time: event.target.value }))} /></Field>
+          <Field label="Duration"><Select value={String(draft.duration)} options={[30, 45, 60, 90].map((item) => ({ value: String(item), label: `${item} minutes` }))} onChange={(event) => setDraft((previous) => ({ ...previous, duration: Number(event.target.value) }))} /></Field>
+          <Field label="Interviewers" className="col-span-2"><Input value={draft.interviewers} onChange={(event) => setDraft((previous) => ({ ...previous, interviewers: event.target.value }))} /></Field>
+          <Field label="Interview Panel Name" className="col-span-2"><Input value={draft.interviewPanelName} onChange={(event) => setDraft((previous) => ({ ...previous, interviewPanelName: event.target.value }))} /></Field>
+          <Field label="Status"><Select value={draft.status} options={INTERVIEW_STATUSES} onChange={(event) => setDraft((previous) => ({ ...previous, status: event.target.value as Interview['status'] }))} /></Field>
+          <Field label="Outcome"><Select value={draft.outcome} options={[{ value: 'pending', label: 'Pending' }, { value: 'passed', label: 'Passed' }, { value: 'failed', label: 'Failed' }]} onChange={(event) => setDraft((previous) => ({ ...previous, outcome: event.target.value as Interview['outcome'] }))} /></Field>
+          <Field label="Feedback" className="col-span-2"><Textarea value={draft.feedback} onChange={(event) => setDraft((previous) => ({ ...previous, feedback: event.target.value }))} /></Field>
+          <Field label="Comment Section" className="col-span-2"><Textarea value={draft.commentSection} onChange={(event) => setDraft((previous) => ({ ...previous, commentSection: event.target.value }))} /></Field>
+          <Field label="Meeting Link" className="col-span-2"><Input value={draft.meetingLink} onChange={(event) => setDraft((previous) => ({ ...previous, meetingLink: event.target.value }))} /></Field>
+          <div className="col-span-2">
+            <div className="mb-2 text-sm font-medium">Attachments</div>
+            <FileUpload label="Interview attachments" multiple acceptedExtensions={['.png', '.jpg', '.jpeg', '.mp3', '.m4a', '.wav', '.mp4', '.webm', '.mov', '.pdf', '.doc', '.docx', '.txt', '.vtt', '.srt']} maxSizeBytes={50 * 1024 * 1024} onChange={() => undefined} onFilesChange={handleFiles} />
+            {[...draft.attachments.map((item) => ({ attachment: item, file: undefined as File | undefined })), ...newFiles.map((file) => ({ attachment: undefined as InterviewAttachment | undefined, file }))].map((item, index) => (
+              <div key={item.attachment?.fileId ?? item.file?.name ?? index} className="mt-2 flex items-center justify-between rounded border border-line px-3 py-2 text-sm">
+                <span>{item.attachment?.label ?? (/\.(png|jpe?g)$/i.test(item.file?.name ?? '') ? 'Screenshot' : /\.(mp3|m4a|wav|mp4|webm|mov)$/i.test(item.file?.name ?? '') ? 'Recording' : 'Transcript')}: {item.attachment?.fileName ?? item.file?.name} ({formatSize(item.attachment?.fileSize ?? item.file?.size)})</span>
+                {item.attachment ? <div className="flex gap-1"><Can permission="recruitment.candidate_document.view"><><Button size="sm" variant="secondary" onClick={() => void openAttachment(item.attachment!)}>View</Button><Button size="sm" variant="secondary" onClick={() => void downloadAttachment(item.attachment!)}>Download</Button></></Can><Button size="sm" variant="secondary" onClick={() => void removeAttachment(item.attachment!)}>Remove</Button></div> : <Button size="sm" variant="secondary" onClick={() => setNewFiles((previous) => previous.filter((_, i) => i !== index - draft.attachments.length))}>Remove</Button>}
               </div>
             ))}
-            <Button size="sm" variant="secondary" onClick={() => setScheduleDraft((previous) => ({ ...previous, panelMembers: [...previous.panelMembers, emptyPanel()] }))}>Add panel member</Button>
+            <p className="mt-2 text-xs text-ink-500">Attachments are stored only in this user's browser until a real back end exists.</p>
           </div>
-          <Field label="Candidate email" className="col-span-2"><Input value={scheduleDraft.candidateEmail} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, candidateEmail: event.target.value }))} /></Field>
-          <Field label="Meeting link (optional)" className="col-span-2"><Input value={scheduleDraft.meetingLink} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, meetingLink: event.target.value }))} /></Field>
-          <Field label="Status"><Select value={scheduleDraft.status} options={INTERVIEW_STATUSES} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, status: event.target.value as Interview['status'] }))} /></Field>
-          <Field label="Comment Section" className="col-span-2"><Textarea value={scheduleDraft.commentSection} onChange={(event) => setScheduleDraft((previous) => ({ ...previous, commentSection: event.target.value }))} /></Field>
-          <div className="col-span-2 space-y-2">
-            <div className="text-sm font-medium">Attachments</div>
-            {scheduleDraft.attachments.map((attachment) => (
-              <div key={attachment.fileId} className="flex items-center justify-between gap-2 rounded border border-line px-3 py-2">
-                <span className="text-sm">{attachment.label}: {attachment.fileName || '-'}</span>
-                <Button size="sm" variant="secondary" onClick={() => {
-                  setRemovedAttachmentIds((previous) => [...previous, attachment.fileId])
-                  setScheduleDraft((previous) => ({ ...previous, attachments: previous.attachments.filter((item) => item.fileId !== attachment.fileId) }))
-                }}>Remove</Button>
-              </div>
-            ))}
-            {(['Screenshot', 'Recording', 'Transcript'] as InterviewAttachmentLabel[]).map((label) => (
-              <div key={label} className="grid grid-cols-[140px_1fr] items-center gap-2">
-                <span className="text-sm">{label}</span>
-                <Input type="file" onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  setNewAttachmentFiles((previous) => ({ ...previous, [label]: file }))
-                }} />
-              </div>
-            ))}
-          </div>
-          <div className="col-span-2 rounded-lg border border-line p-3">
-            <div className="mb-2 text-sm font-semibold">Invitation preview</div>
-            <div className="mb-2 text-sm"><span className="font-semibold">Subject:</span> {subject}</div>
-            <div className="mb-2 text-sm"><span className="font-semibold">Attendees:</span> {[scheduleDraft.candidateEmail, ...scheduleDraft.panelMembers.map((member) => member.email).filter(Boolean)].filter(Boolean).join(', ') || '-'}</div>
-            <Field label="Body"><Textarea value={scheduleDraft.body || defaultBody} onChange={(event) => { setBodyTouched(true); setScheduleDraft((previous) => ({ ...previous, body: event.target.value })) }} /></Field>
-          </div>
-          {scheduleError && <p className="col-span-2 text-sm text-tone-red">{scheduleError}</p>}
-          {scheduleConflict && <p className="col-span-2 text-sm text-tone-red">Warning: this candidate already has another interview at the same date and time.</p>}
-          <p className="col-span-2 text-xs text-ink-500">Invites are sent from your own Outlook or Teams account in the window that opens; this app does not send them.</p>
-          <div className="col-span-2 flex flex-wrap gap-2">
-            <Button onClick={() => openInvitation('Outlook')}>Open in Outlook</Button>
-            <Button onClick={() => openInvitation('Teams')}>Open in Teams</Button>
-            <Button variant="secondary" onClick={downloadIcs}>Download .ics</Button>
-            <Button variant="secondary" onClick={() => void copyInvitation()}>Copy invitation text</Button>
-          </div>
+          {conflict && <p className="col-span-2 text-sm text-tone-red">Warning: this candidate already has another interview at the same date and time.</p>}
+          {error && <p className="col-span-2 text-sm text-tone-red">{error}</p>}
         </div>
       </Modal>
 
+      {viewing && (() => {
+        const candidate = getCandidateById(viewing.candidateId)
+        const requirement = getRequirementById(viewing.requirementId)
+        const client = requirement ? getClientById(requirement.clientId)?.companyName || requirement.clientName || requirement.client || '-' : '-'
+        const details: Array<[string, ReactNode]> = [
+          ['Candidate', candidate?.candidateName || candidate?.name || '-'], ['Role ID', requirement?.roleId || '-'], ['Role Name', requirement?.title || '-'], ['Client', client],
+          ['Round', `R${viewing.round}`], ['Round Type', INTERVIEW_ROUND_TYPES.find((item) => item.value === viewing.roundType)?.label || '-'], ['Mode', viewing.mode],
+          ['Interview Date', formatDate(viewing.scheduledAt.slice(0, 10))], ['Interview Time', formatTime(viewing.scheduledAt)], ['Duration', `${viewing.duration} minutes`],
+          ['Interviewers', viewing.interviewers.join(', ') || '-'], ['Interview Panel Name', viewing.interviewPanelName || '-'], ['Status', statusLabel(viewing.status)], ['Outcome', viewing.outcome],
+          ['Feedback', <span className="whitespace-pre-wrap">{viewing.feedback || '-'}</span>], ['Comment Section', <span className="whitespace-pre-wrap">{viewing.commentSection || '-'}</span>],
+          ['Meeting Link', viewing.meetingLink ? <a href={viewing.meetingLink} target="_blank" rel="noopener noreferrer" className="text-brand-600 underline">Join</a> : '-'],
+        ]
+        return (
+          <Modal open onClose={() => setViewing(undefined)} title="Interview Details" width="max-w-3xl" footer={<><Button variant="secondary" onClick={() => setViewing(undefined)}>Close</Button><Button onClick={() => { const item = viewing; setViewing(undefined); openForm(item) }}>Edit</Button></>}>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+              {details.map(([label, value]) => <div key={label} className={label === 'Feedback' || label === 'Comment Section' ? 'col-span-2' : ''}><div className="text-xs font-semibold text-ink-500">{label}</div><div className="mt-1 text-sm text-ink-900">{value}</div></div>)}
+              <div className="col-span-2">
+                <div className="text-xs font-semibold text-ink-500">Attachments</div>
+                <Can permission="recruitment.candidate_document.view"><div className="mt-2 space-y-2">{(viewing.attachments ?? []).map((attachment) => <div key={attachment.fileId} className="flex items-center justify-between rounded border border-line px-3 py-2"><span className="text-sm">{attachment.label}: {attachment.fileName} ({formatSize(attachment.fileSize)})</span><span className="flex gap-1"><Button size="sm" variant="secondary" onClick={() => void openAttachment(attachment)}>View</Button><Button size="sm" variant="secondary" onClick={() => void downloadAttachment(attachment)}>Download</Button></span></div>)}{!(viewing.attachments?.length) && <span className="text-sm">-</span>}</div></Can>
+              </div>
+            </div>
+          </Modal>
+        )
+      })()}
     </>
   )
 }

@@ -31,6 +31,6 @@ Candidate CV files are stored only in this user's browser IndexedDB until a real
 
 Candidate CVs, offer letters and NDAs are stored only in the user's browser until a real back end exists. Records keep file metadata in recruitment data and file contents in IndexedDB; contents are not stored in localStorage.
 
-## Interview invitations
+## Interview attachments
 
-Interview invitations are sent from the user's own Outlook or Teams account through pre-filled Outlook/Teams links or a downloaded `.ics` fallback. Ops Hub does not send invitations or store Microsoft credentials. A full Microsoft Graph integration needs a back end and Microsoft app registration.
+Interview screenshots, recordings and transcripts are stored only in the user's browser until a real back end exists. Records keep attachment metadata in recruitment data and file contents in IndexedDB; contents are not stored in localStorage.

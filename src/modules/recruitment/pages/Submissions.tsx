@@ -320,7 +320,7 @@ export function Submissions() {
           name={`${getCandidateById(deleting.candidateId)?.candidateName ?? getCandidateById(deleting.candidateId)?.name ?? deletedRecordLabel(deleting.candidateId)} → ${getRequirementById(deleting.requirementId)?.title ?? deletedRecordLabel(deleting.requirementId)}`}
           links={(() => {
             const links: string[] = []
-            const ints = interviews.filter((item) => item.submissionId === deleting.id)
+            const ints = interviews.filter((item) => item.candidateId === deleting.candidateId && item.requirementId === deleting.requirementId)
             const offs = offers.filter((item) => item.submissionId === deleting.id)
             if (ints.length) links.push(`${ints.length} interview(s)`)
             if (offs.length) links.push(`${offs.length} offer(s)`)

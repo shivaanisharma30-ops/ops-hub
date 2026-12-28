@@ -2,7 +2,7 @@ import type { Entity, StatusOption } from '@/core/types'
 import { createCollection, seedItem } from '@/core/store/createCollection'
 import { daysFromToday } from '@/core/utils'
 
-const RECRUITMENT_DATA_VERSION = 5
+const RECRUITMENT_DATA_VERSION = 6
 const RECRUITMENT_DATA_VERSION_KEY = 'opshub:recruitment.dataVersion'
 const RECRUITMENT_MIGRATION_KEY = 'opshub:recruitment.migration.v1'
 const RECRUITMENT_STORAGE_KEYS = [
@@ -33,23 +33,34 @@ const migrateRecruitmentStorage = () => {
                 const item = raw as Record<string, unknown>
                 const oldStatus = String(item.status ?? '').toLowerCase()
                 const oldOutcome = String(item.outcome ?? '').toLowerCase()
-                let status: string = 'select'
+                let status: string = 'scheduled'
                 if (oldStatus === 'rescheduled') status = 'rescheduled'
                 else if (oldStatus === 'no_show') status = 'no_show'
-                else if (oldStatus === 'cancelled') status = 'drop'
-                else if (oldOutcome === 'failed') status = 'reject'
-                if (typeof item.status === 'string' && ['select', 'reject', 'on_hold', 'rescheduled', 'no_show', 'drop'].includes(item.status)) status = item.status
-                const interviewers = Array.isArray(item.interviewers) ? item.interviewers : []
-                const panelMembers = Array.isArray(item.panelMembers) ? item.panelMembers : interviewers.map((name) => ({ name: String(name), email: '' }))
+                else if (oldStatus === 'cancelled' || oldStatus === 'drop') status = 'cancelled'
+                else if (oldStatus === 'completed') status = 'completed'
+                else if (oldStatus === 'reject') status = 'completed'
+                const interviewers = Array.isArray(item.interviewers)
+                  ? item.interviewers
+                  : Array.isArray(item.panelMembers)
+                    ? (item.panelMembers as Array<{ name?: string }>).map((member) => String(member.name ?? '')).filter(Boolean)
+                    : []
+                const {
+                  platform: _platform,
+                  invitationStatus: _invitationStatus,
+                  panelMembers: _panelMembers,
+                  panelMemberEmails: _panelMemberEmails,
+                  ...rest
+                } = item
                 return {
-                  ...item,
+                  ...rest,
                   status,
+                  mode: item.mode === 'phone' || item.mode === 'in_person' ? item.mode : 'video',
+                  outcome: oldOutcome === 'passed' ? 'passed' : oldOutcome === 'failed' || oldStatus === 'reject' ? 'failed' : 'pending',
+                  feedback: item.feedback ?? item.commentSection ?? '',
+                  interviewers,
                   interviewPanelName: item.interviewPanelName ?? item.panelName ?? 'Interview panel',
-                  panelMembers,
                   commentSection: item.commentSection ?? item.feedback ?? '',
                   duration: item.duration ?? 60,
-                  platform: item.platform ?? 'Teams',
-                  invitationStatus: item.invitationStatus ?? 'prepared',
                   meetingLink: item.meetingLink ?? '',
                 }
               })
@@ -206,21 +217,24 @@ export interface InterviewAttachment {
   fileSize?: number
   fileType?: string
   fileId: string
+  uploadedAt?: string
 }
 
 export interface Interview extends Entity {
-  submissionId: string
+  candidateId: string
+  requirementId: string
   round: number
   roundType: 'hr' | 'technical' | 'managerial' | 'client_final'
+  mode: 'video' | 'phone' | 'in_person'
   scheduledAt: string
   duration: number
+  interviewers: string[]
   interviewPanelName: string
-  panelMembers: Array<{ name: string; email: string }>
-  status: 'select' | 'reject' | 'on_hold' | 'rescheduled' | 'no_show' | 'drop'
+  status: 'scheduled' | 'completed' | 'cancelled' | 'rescheduled' | 'no_show'
+  outcome: 'pending' | 'passed' | 'failed'
+  feedback: string
   commentSection: string
   recruiterId: string
-  platform: 'Teams' | 'Outlook'
-  invitationStatus: 'prepared' | 'sent'
   meetingLink: string
   attachments?: InterviewAttachment[]
 }
@@ -316,12 +330,11 @@ export const SUBMISSION_STATUSES: StatusOption[] = [
 ]
 
 export const INTERVIEW_STATUSES: StatusOption[] = [
-  { value: 'select', label: 'Select', tone: 'gray' },
-  { value: 'reject', label: 'Reject', tone: 'red' },
-  { value: 'on_hold', label: 'On Hold', tone: 'orange' },
+  { value: 'scheduled', label: 'Scheduled', tone: 'blue' },
   { value: 'rescheduled', label: 'Rescheduled', tone: 'blue' },
+  { value: 'completed', label: 'Completed', tone: 'green' },
   { value: 'no_show', label: 'No Show', tone: 'orange' },
-  { value: 'drop', label: 'Drop', tone: 'gray' },
+  { value: 'cancelled', label: 'Cancelled', tone: 'gray' },
 ]
 
 export const INTERVIEW_ROUND_TYPES: StatusOption[] = [
@@ -648,114 +661,106 @@ const submissionSeeds = useSubmissions.getState().items
 
 export const useInterviews = createCollection<Interview>('recruitment.interviews', [
   seedItem<Interview>({
-    submissionId: submissionSeeds[0].id,
+    candidateId: submissionSeeds[0].candidateId,
+    requirementId: submissionSeeds[0].requirementId,
     round: 1,
     roundType: 'technical',
+    mode: 'video',
     scheduledAt: `${daysFromToday(0)}T10:30:00`,
     duration: 60,
+    interviewers: ['Soundarya', 'Ravi Kumar'],
     interviewPanelName: 'Technical Panel A',
-    panelMembers: [
-      { name: 'Soundarya', email: 'soundarya@example.com' },
-      { name: 'Ravi Kumar', email: 'ravi.kumar@example.com' },
-    ],
-    status: 'select',
+    status: 'scheduled',
+    outcome: 'pending',
+    feedback: '',
     commentSection: 'Technical fundamentals to be assessed.',
     recruiterId: 'u-soundarya',
-    platform: 'Teams',
-    invitationStatus: 'prepared',
-    meetingLink: '',
-  }),
-  seedItem<Interview>({
-    submissionId: submissionSeeds[1].id,
-    round: 1,
-    roundType: 'hr',
-    scheduledAt: `${daysFromToday(2)}T14:00:00`,
-    duration: 45,
-    interviewPanelName: 'HR Panel',
-    panelMembers: [
-      { name: 'Jagdish', email: 'jagdish@example.com' },
-      { name: 'Priya Nair', email: 'priya.nair@acmebank.example' },
-    ],
-    status: 'on_hold',
-    commentSection: 'Awaiting hiring manager availability.',
-    recruiterId: 'u-jagdish',
-    platform: 'Outlook',
-    invitationStatus: 'sent',
     meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
   }),
   seedItem<Interview>({
-    submissionId: submissionSeeds[2].id,
-    round: 1,
-    roundType: 'technical',
-    scheduledAt: `${daysFromToday(-1)}T11:00:00`,
-    duration: 60,
-    interviewPanelName: 'Engineering Panel',
-    panelMembers: [
-      { name: 'Soundarya', email: 'soundarya@example.com' },
-      { name: 'Anita Shah', email: 'anita.shah@example.com' },
-      { name: 'Vikram Rao', email: 'vikram.rao@example.com' },
-    ],
-    status: 'rescheduled',
-    commentSection: 'Candidate requested a later slot.',
-    recruiterId: 'u-soundarya',
-    platform: 'Teams',
-    invitationStatus: 'sent',
-    meetingLink: '',
-  }),
-  seedItem<Interview>({
-    submissionId: submissionSeeds[3].id,
-    round: 1,
-    roundType: 'managerial',
-    scheduledAt: `${daysFromToday(5)}T15:30:00`,
-    duration: 45,
-    interviewPanelName: 'Leadership Panel',
-    panelMembers: [
-      { name: 'Soundarya', email: 'soundarya@example.com' },
-      { name: 'Rohan Iyer', email: 'rohan.iyer@betains.example' },
-    ],
-    status: 'no_show',
-    commentSection: 'Candidate did not join.',
-    recruiterId: 'u-soundarya',
-    platform: 'Outlook',
-    invitationStatus: 'sent',
-    meetingLink: '',
-  }),
-  seedItem<Interview>({
-    submissionId: submissionSeeds[4].id,
+    candidateId: submissionSeeds[1].candidateId,
+    requirementId: submissionSeeds[1].requirementId,
     round: 1,
     roundType: 'hr',
-    scheduledAt: `${daysFromToday(-3)}T09:00:00`,
-    duration: 30,
-    interviewPanelName: 'Client HR Panel',
-    panelMembers: [
-      { name: 'Jagdish', email: 'jagdish@example.com' },
-      { name: 'Priya Nair', email: 'priya.nair@acmebank.example' },
-    ],
-    status: 'reject',
-    commentSection: 'Candidate lacked required stakeholder experience.',
+    mode: 'phone',
+    scheduledAt: `${daysFromToday(2)}T14:00:00`,
+    duration: 45,
+    interviewers: ['Jagdish', 'Priya Nair'],
+    interviewPanelName: 'HR Panel',
+    status: 'rescheduled',
+    outcome: 'pending',
+    feedback: '',
+    commentSection: 'Awaiting hiring manager availability.',
     recruiterId: 'u-jagdish',
-    platform: 'Teams',
-    invitationStatus: 'sent',
-    meetingLink: '',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
   }),
   seedItem<Interview>({
-    submissionId: submissionSeeds[5].id,
+    candidateId: submissionSeeds[2].candidateId,
+    requirementId: submissionSeeds[2].requirementId,
+    round: 2,
+    roundType: 'technical',
+    mode: 'video',
+    scheduledAt: `${daysFromToday(-1)}T11:00:00`,
+    duration: 60,
+    interviewers: ['Soundarya', 'Anita Shah', 'Vikram Rao'],
+    interviewPanelName: 'Engineering Panel',
+    status: 'completed',
+    outcome: 'passed',
+    feedback: 'Strong technical discussion.',
+    commentSection: 'Candidate requested a later slot; completed successfully.',
+    recruiterId: 'u-soundarya',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
+  }),
+  seedItem<Interview>({
+    candidateId: submissionSeeds[3].candidateId,
+    requirementId: submissionSeeds[3].requirementId,
+    round: 1,
+    roundType: 'managerial',
+    mode: 'in_person',
+    scheduledAt: `${daysFromToday(5)}T15:30:00`,
+    duration: 45,
+    interviewers: ['Soundarya', 'Rohan Iyer'],
+    interviewPanelName: 'Leadership Panel',
+    status: 'no_show',
+    outcome: 'pending',
+    feedback: '',
+    commentSection: 'Candidate did not join.',
+    recruiterId: 'u-soundarya',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
+  }),
+  seedItem<Interview>({
+    candidateId: submissionSeeds[4].candidateId,
+    requirementId: submissionSeeds[4].requirementId,
+    round: 1,
+    roundType: 'hr',
+    mode: 'video',
+    scheduledAt: `${daysFromToday(-3)}T09:00:00`,
+    duration: 30,
+    interviewers: ['Jagdish', 'Priya Nair'],
+    interviewPanelName: 'Client HR Panel',
+    status: 'completed',
+    outcome: 'failed',
+    feedback: 'Lacked required stakeholder experience.',
+    commentSection: 'Candidate lacked required stakeholder experience.',
+    recruiterId: 'u-jagdish',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
+  }),
+  seedItem<Interview>({
+    candidateId: submissionSeeds[5].candidateId,
+    requirementId: submissionSeeds[5].requirementId,
     round: 1,
     roundType: 'client_final',
+    mode: 'video',
     scheduledAt: `${daysFromToday(9)}T16:00:00`,
     duration: 90,
+    interviewers: ['Soundarya', 'Priya Nair', 'Anita Desai'],
     interviewPanelName: 'Client Final Panel',
-    panelMembers: [
-      { name: 'Soundarya', email: 'soundarya@example.com' },
-      { name: 'Priya Nair', email: 'priya.nair@acmebank.example' },
-      { name: 'Anita Desai', email: 'anita.desai@gammacapital.example' },
-    ],
-    status: 'drop',
+    status: 'cancelled',
+    outcome: 'pending',
+    feedback: '',
     commentSection: 'Candidate withdrew from process.',
     recruiterId: 'u-soundarya',
-    platform: 'Outlook',
-    invitationStatus: 'prepared',
-    meetingLink: '',
+    meetingLink: 'https://teams.microsoft.com/l/meetup-join/example',
   }),
 ])
 
@@ -907,7 +912,7 @@ const reconcileRecruitmentLinks = () => {
         const oldClients = itemsFor('opshub:recruitment.clients') as Client[]
         const oldRequirements = itemsFor('opshub:recruitment.requirements') as Requirement[]
         const oldSubmissions = itemsFor('opshub:recruitment.submissions') as Submission[]
-        const oldInterviews = itemsFor('opshub:recruitment.interviews') as Interview[]
+        const oldInterviews = itemsFor('opshub:recruitment.interviews') as Array<Interview & { submissionId?: string }>
         const oldOffers = itemsFor('opshub:recruitment.offers') as Offer[]
 
         const candidateNames = new Set(seedCandidates.map((item) => item.candidateName || item.name))
@@ -1022,24 +1027,36 @@ const reconcileRecruitmentLinks = () => {
           .map((item) => {
             const legacy = item as unknown as Record<string, unknown>
             const oldStatus = String(legacy.status ?? '').toLowerCase()
-            let status: Interview['status'] = 'select'
+            let status: Interview['status'] = 'scheduled'
             if (oldStatus === 'rescheduled') status = 'rescheduled'
             else if (oldStatus === 'no_show') status = 'no_show'
-            else if (oldStatus === 'cancelled') status = 'drop'
-            else if (String(legacy.outcome ?? '').toLowerCase() === 'failed') status = 'reject'
-            if (['select', 'reject', 'on_hold', 'rescheduled', 'no_show', 'drop'].includes(oldStatus)) status = oldStatus as Interview['status']
-            const names = Array.isArray(legacy.interviewers) ? legacy.interviewers : []
+            else if (oldStatus === 'cancelled' || oldStatus === 'drop') status = 'cancelled'
+            else if (['select', 'reject', 'on_hold'].includes(oldStatus)) status = oldStatus === 'reject' ? 'completed' : 'scheduled'
+            const oldOutcome = String(legacy.outcome ?? '').toLowerCase()
+            const outcome: Interview['outcome'] = oldOutcome === 'passed' ? 'passed' : oldOutcome === 'failed' || oldStatus === 'reject' ? 'failed' : 'pending'
+            const names = Array.isArray(legacy.interviewers)
+              ? legacy.interviewers.map(String)
+              : Array.isArray(legacy.panelMembers)
+                ? (legacy.panelMembers as Array<{ name?: string }>).map((member) => String(member.name ?? '')).filter(Boolean)
+                : []
+            const submission = rebuiltSubmissions.find((row) => String(row.id) === String(item.submissionId))
+            const legacyRound = String(legacy.round ?? legacy.roundStage ?? '').toLowerCase()
+            const round = legacyRound === 'l1' ? 1 : legacyRound === 'l2' ? 2 : Number(legacy.round ?? 1)
+            const roundType = legacyRound === 'technical' ? 'technical' : legacyRound === 'managerial' ? 'managerial' : legacyRound === 'client' ? 'client_final' : legacy.roundType
             return {
               ...item,
+              candidateId: submission?.candidateId ?? '',
+              requirementId: submission?.requirementId ?? '',
+              round: Number.isFinite(round) && round > 0 ? round : 1,
+              roundType: roundType === 'hr' || roundType === 'technical' || roundType === 'managerial' || roundType === 'client_final' ? roundType : 'hr',
+              mode: legacy.mode === 'phone' || legacy.mode === 'in_person' ? legacy.mode : 'video',
+              interviewers: names,
               status,
+              outcome,
+              feedback: String(legacy.feedback ?? ''),
               interviewPanelName: String(legacy.interviewPanelName ?? legacy.panelName ?? 'Interview panel'),
-              panelMembers: Array.isArray(legacy.panelMembers)
-                ? legacy.panelMembers as Interview['panelMembers']
-                : names.map((name) => ({ name: String(name), email: '' })),
               commentSection: String(legacy.commentSection ?? legacy.feedback ?? ''),
               duration: Number(legacy.duration ?? 60),
-              platform: legacy.platform === 'Outlook' ? 'Outlook' : 'Teams',
-              invitationStatus: legacy.invitationStatus === 'sent' ? 'sent' : 'prepared',
               meetingLink: String(legacy.meetingLink ?? ''),
             } as Interview
           })
@@ -1067,7 +1084,9 @@ const reconcileRecruitmentLinks = () => {
       !candidates.some((candidate) => String(candidate.id) === String(item.candidateId))
       || !requirements.some((requirement) => String(requirement.id) === String(item.requirementId))
       || (Boolean(item.clientId) && !clients.some((client) => String(client.id) === String(item.clientId))))
-    || interviews.some((item) => !submissions.some((submission) => String(submission.id) === String(item.submissionId)))
+    || interviews.some((item) =>
+      !candidates.some((candidate) => String(candidate.id) === String(item.candidateId))
+      || !requirements.some((requirement) => String(requirement.id) === String(item.requirementId)))
     || offers.some((item) =>
       !submissions.some((submission) => String(submission.id) === String(item.submissionId))
       || !candidates.some((candidate) => String(candidate.id) === String(item.candidateId))
@@ -1105,7 +1124,8 @@ const reconcileRecruitmentLinks = () => {
       ...seedInterviews,
       ...interviews.filter((item) =>
         !seedIds(seedInterviews).has(String(item.id))
-        && rebuiltSubmissions.some((submission) => String(submission.id) === String(item.submissionId))),
+        && rebuiltCandidates.some((candidate) => String(candidate.id) === String(item.candidateId))
+        && rebuiltRequirements.some((requirement) => String(requirement.id) === String(item.requirementId))),
     ],
   })
   useOffers.setState({
